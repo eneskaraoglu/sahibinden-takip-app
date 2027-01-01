@@ -244,7 +244,7 @@ class _SearchesTabState extends State<_SearchesTab> {
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 96),
+      padding: EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom),
       itemCount: searches.length,
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, i) {

@@ -117,7 +117,7 @@ class _ListingListState extends State<ListingList> {
                   message: 'Aramayı ya da filtreyi değiştir.',
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 96),
+                  padding: EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom),
                   itemCount: items.length,
                   separatorBuilder: (_, _) => const Divider(height: 1, indent: 112),
                   itemBuilder: (context, i) => ListingTile(listing: items[i]),

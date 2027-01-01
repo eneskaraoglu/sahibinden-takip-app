@@ -106,6 +106,37 @@ void main() {
     });
   });
 
+  group('mobil ilan sayfası', () {
+    test('fiyatı, konumu ve açıklamayı okur', () {
+      final page = parsePage(mobileDetailHtml, detailUrl);
+      expect(page.kind, PageKind.detail);
+      final d = page.detail!;
+      expect(d.id, '1234567890');
+      expect(d.title, 'TEMİZ AİLE ARACI');
+      expect(d.price, 865000);
+      expect(d.currency, 'TL');
+      expect(d.location, 'Tekirdağ / Çorlu / Önerler Mh.');
+      expect(d.description, 'Araç temizdir.\n\nTakas olur.\nPazarlık payı vardır.');
+      expect(d.category, 'Vasıta > Otomobil');
+      expect(d.photos.map((p) => p.key), ['1234567890aaa', '1234567890bbb']);
+    });
+
+    test('fiyat ve ilan no özellik sayılmaz', () {
+      final d = parsePage(mobileDetailHtml, detailUrl).detail!;
+      expect(d.attributes.keys, ['İlan Tarihi', 'Marka', 'Seri', 'Model', 'Yıl', 'KM', 'Takas']);
+      expect(d.summary, 'Skoda Octavia 1.6 TDI Optimal · 2018 · 240.000 km');
+    });
+
+    test('masaüstü sayfayla aynı alanları üretir', () {
+      final mobile = parsePage(mobileDetailHtml, detailUrl).detail!;
+      final desktop = parsePage(detailHtml(), detailUrl).detail!;
+      expect(mobile.price, desktop.price);
+      expect(mobile.title, desktop.title);
+      expect(mobile.location, desktop.location);
+      expect(mobile.description, desktop.description);
+    });
+  });
+
   group('arama listesi', () {
     test('satırları okur, reklamı atlar, yapısal veriyle tamamlar', () {
       final page = parsePage(searchHtml, searchUrl);
