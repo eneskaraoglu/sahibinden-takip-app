@@ -28,7 +28,12 @@ class Services {
   }
 
   Future<void> _openDb() async {
-    _db = await openDatabase(storage.dbPath, version: schemaVersion, onCreate: createSchema);
+    _db = await openDatabase(
+      storage.dbPath,
+      version: schemaVersion,
+      onCreate: createSchema,
+      onUpgrade: upgradeSchema,
+    );
     repo = Repository(_db, revision: revision);
   }
 

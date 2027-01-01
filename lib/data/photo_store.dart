@@ -3,8 +3,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'models.dart';
 import 'repository.dart';
 import 'storage.dart';
+
+/// Bir indirme denemesinin sonucu: [missing] dosyanın sitede olmadığını,
+/// [failed] geçici bir hatayı (bağlantı, zaman aşımı) gösterir.
+enum _Fetch { ok, missing, failed }
 
 /// İlan fotoğraflarını telefona indirir. İlan kaldırıldığında fotoğraflar
 /// siteden de gittiği için arşiv yalnızca yerel kopyalardan oluşur.
@@ -21,7 +26,9 @@ class PhotoStore {
   static const _parallel = 3;
   static const _timeout = Duration(seconds: 25);
 
-  /// İlanın henüz indirilmemiş fotoğraflarını indirir; indirilemeyen sayısını döner.
+  /// İlanın indirilmemiş fotoğraflarını sitenin sunduğu en büyük boyutta
+  /// indirir; daha önce küçük boyutta indirilmiş olanları büyüğüyle değiştirir.
+  /// Hiçbir boyutu alınamayan fotoğraf sayısını döner.
   Future<int> downloadPhotos(String listingId) async {
     if (downloading.value.contains(listingId)) return 0;
     downloading.value = {...downloading.value, listingId};
@@ -31,12 +38,20 @@ class PhotoStore {
       final pending = await repo.photosToDownload(listingId);
       await _forEachParallel(pending, (photo) async {
         final relative = AppStorage.photoPath(listingId, photo.key);
-        final ok = await _fetchTo(relative, [photo.fullUrl, photo.mediumUrl]);
-        if (!ok) {
-          failed++;
-          return;
+        // Büyük boyut her fotoğrafta bulunmaz. Sitede gerçekten yoksa bir küçüğü
+        // kalıcı olarak kabul edilir; bağlantı hatası olduysa sonra yeniden denenir.
+        var retryLater = false;
+        for (final (quality, url) in photo.variants) {
+          // Elimizdekinden daha iyi olmayan boyutları denemeye gerek yok.
+          if (photo.localPath != null && !PhotoQuality.isBetter(quality, photo.quality)) break;
+          final result = await _fetch(relative, url);
+          if (result == _Fetch.ok) {
+            await repo.setPhotoLocalPath(photo.id, relative, retryLater ? null : quality);
+            return;
+          }
+          if (result == _Fetch.failed) retryLater = true;
         }
-        await repo.setPhotoLocalPath(photo.id, relative);
+        if (photo.localPath == null) failed++;
       });
 
       final listing = await repo.getListing(listingId);
@@ -57,26 +72,25 @@ class PhotoStore {
     final missing = await repo.listingsMissingThumb(listingIds);
     await _forEachParallel(missing, (listing) async {
       final relative = AppStorage.thumbPath(listing.id);
-      if (await _fetchTo(relative, [listing.thumbUrl!])) {
+      if (await _fetch(relative, listing.thumbUrl!) == _Fetch.ok) {
         await repo.setThumbPath(listing.id, relative);
       }
     });
   }
 
-  Future<bool> _fetchTo(String relative, List<String> urls) async {
-    for (final url in urls) {
-      try {
-        final res = await _client.get(Uri.parse(url)).timeout(_timeout);
-        final type = res.headers['content-type'] ?? '';
-        if (res.statusCode == 200 && type.startsWith('image/') && res.bodyBytes.isNotEmpty) {
-          await _storage.writeBytes(relative, res.bodyBytes);
-          return true;
-        }
-      } catch (e) {
-        debugPrint('Fotoğraf indirilemedi ($url): $e');
+  Future<_Fetch> _fetch(String relative, String url) async {
+    try {
+      final res = await _client.get(Uri.parse(url)).timeout(_timeout);
+      final type = res.headers['content-type'] ?? '';
+      if (res.statusCode == 200 && type.startsWith('image/') && res.bodyBytes.isNotEmpty) {
+        await _storage.writeBytes(relative, res.bodyBytes);
+        return _Fetch.ok;
       }
+      return res.statusCode == 404 ? _Fetch.missing : _Fetch.failed;
+    } catch (e) {
+      debugPrint('Fotoğraf indirilemedi ($url): $e');
+      return _Fetch.failed;
     }
-    return false;
   }
 
   Future<void> _forEachParallel<T>(List<T> items, Future<void> Function(T) action) async {

@@ -3,6 +3,35 @@ library;
 
 enum PageKind { detail, search, removed, unknown }
 
+/// İlan sayfası okuyucusunun sürümü. Okuyucu yeni bir bölümü okumaya
+/// başladığında artar; böylece eski sürümle kaydedilmiş bir ilanda o bölümün
+/// ilk kez görünmesi "ilan değişti" sayılmaz (bkz. [AttributeGroup.introducedAfter]).
+const detailParserVersion = 2;
+
+/// Liste halindeki bölümler özelliklerle aynı yerde, ön ekli anahtarlarla
+/// saklanır: "Donanım · Güvenlik" -> "ABS, ESP, ...". Değerler ", " ile ayrılır.
+class AttributeGroup {
+  static const equipment = 'Donanım · ';
+  static const damage = 'Boya/Değişen · ';
+  static const all = [equipment, damage];
+  static const separator = ', ';
+
+  static bool isGrouped(String key) => all.any(key.startsWith);
+
+  /// [version] sürümündeki okuyucunun henüz okumadığı bölümlerin ön ekleri.
+  static List<String> introducedAfter(int version) => version < 2 ? all : const [];
+
+  /// Bir bölümün satırları: ön eki atılmış başlık -> değer.
+  static Map<String, String> of(Map<String, String> attributes, String prefix) => {
+        for (final e in attributes.entries)
+          if (e.key.startsWith(prefix)) e.key.substring(prefix.length): e.value,
+      };
+
+  static List<String> items(String? value) => value == null || value.isEmpty
+      ? const []
+      : value.split(separator).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+}
+
 /// Bir ilan fotoğrafı. [key] boyut ön eki (x5_, thmb_ ...) atılmış dosya adıdır
 /// ve fotoğrafın kimliği olarak kullanılır.
 class PhotoRef {
@@ -13,7 +42,7 @@ class PhotoRef {
   /// Sonunda "/" olan klasör adresi, örn. https://i0.shbdn.com/photos/65/53/51/
   final String dir;
 
-  String get fullUrl => '$dir$key.jpg';
+  String get smallUrl => '$dir$key.jpg';
   String get mediumUrl => '${dir}x5_$key.jpg';
 }
 

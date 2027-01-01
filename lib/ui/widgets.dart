@@ -7,9 +7,26 @@ import '../data/services.dart';
 
 final _dateTime = DateFormat('d MMM yyyy HH:mm', 'tr');
 final _dateOnly = DateFormat('d MMM yyyy', 'tr');
+final _dayMonth = DateFormat('d MMM', 'tr');
 
 String formatDateTime(DateTime d) => _dateTime.format(d);
 String formatDate(DateTime d) => _dateOnly.format(d);
+
+/// Dar yerler için: içinde bulunulan yılda yıl yazılmaz ("2 Oca").
+String formatShortDate(DateTime d) =>
+    d.year == DateTime.now().year ? _dayMonth.format(d) : _dateOnly.format(d);
+
+/// İlanın ne olduğunu anlatan kısa satırlar. Araçta ilk satır marka ve model,
+/// ikinci satır yıl ve km'dir; araç değilse (ya da ilan yalnızca arama
+/// listesinden kaydedildiyse) eldeki özet tek satır olarak döner.
+List<String> describeListing(Listing listing) {
+  final name = listing.vehicleName;
+  if (name == null) return [?listing.summary];
+  final year = listing.attributes['Yıl'];
+  final km = listing.attributes['KM'];
+  final second = [?year, if (km != null) '$km km'].join(' · ');
+  return [name, if (second.isNotEmpty) second];
+}
 
 /// Fiyat düşüşü alıcı için iyi haberdir: düşüş yeşil, artış kırmızı gösterilir.
 Color priceChangeColor(BuildContext context, int oldValue, int newValue) {

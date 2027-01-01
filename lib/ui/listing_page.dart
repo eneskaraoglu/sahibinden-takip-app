@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../core/ai_prompt.dart';
 import '../core/money.dart';
 import '../data/models.dart';
 import '../data/services.dart';
+import '../parse/parsed.dart';
 import 'capture_page.dart';
 import 'change_timeline.dart';
 import 'price_chart.dart';
@@ -91,6 +94,13 @@ class _ListingPageState extends State<ListingPage> {
     _toast(failed == 0 ? 'Fotoğraflar telefonda.' : '$failed fotoğraf indirilemedi.');
   }
 
+  /// İlanın tüm metnini hazır sorularla birlikte paylaş menüsüne verir;
+  /// kullanıcı oradan istediği yapay zekâ uygulamasını seçer.
+  Future<void> _askAi(_ListingData data) async {
+    final prompt = buildAiPrompt(data.listing, data.changes);
+    await SharePlus.instance.share(ShareParams(text: prompt, subject: data.listing.displayTitle));
+  }
+
   Future<void> _toggleStatus(Listing listing) async {
     final next = listing.isRemoved ? ListingStatus.active : ListingStatus.removed;
     await _services.repo.setStatus(listing.id, next);
@@ -148,6 +158,11 @@ class _ListingPageState extends State<ListingPage> {
           PopupMenuButton<String>(
             onSelected: (value) async {
               switch (value) {
+                case 'ai':
+                  await _askAi(data);
+                case 'prompt':
+                  await Clipboard.setData(ClipboardData(text: buildAiPrompt(listing, data.changes)));
+                  if (mounted) _toast('Soru metni kopyalandı; yapay zekâ uygulamasına yapıştırabilirsin.');
                 case 'copy':
                   await Clipboard.setData(ClipboardData(text: listing.url ?? listing.id));
                   if (mounted) _toast('Link kopyalandı.');
@@ -160,6 +175,9 @@ class _ListingPageState extends State<ListingPage> {
               }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'ai', child: Text('Yapay zekâya yorumlat')),
+              const PopupMenuItem(value: 'prompt', child: Text('Soru metnini kopyala')),
+              const PopupMenuDivider(),
               const PopupMenuItem(value: 'copy', child: Text('Linki kopyala')),
               const PopupMenuItem(value: 'photos', child: Text('Eksik fotoğrafları indir')),
               PopupMenuItem(
@@ -201,9 +219,17 @@ class _ListingPageState extends State<ListingPage> {
             )
           else
             ChangeTimeline(changes: data.changes),
-          if (listing.attributes.isNotEmpty) ...[
+          if (listing.plainAttributes.isNotEmpty) ...[
             const _SectionTitle('Özellikler'),
-            _AttributeTable(attributes: listing.attributes),
+            _AttributeTable(attributes: listing.plainAttributes),
+          ],
+          if (listing.damage.isNotEmpty) ...[
+            const _SectionTitle('Boya ve değişen'),
+            _GroupedSection(groups: listing.damage),
+          ],
+          if (listing.equipment.isNotEmpty) ...[
+            const _SectionTitle('Donanım'),
+            _GroupedSection(groups: listing.equipment),
           ],
           if (listing.description != null) ...[
             const _SectionTitle('Açıklama'),
@@ -234,10 +260,8 @@ class _Header extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(listing.displayTitle, style: theme.textTheme.titleLarge),
-          if (listing.summary != null) ...[
-            const SizedBox(height: 2),
-            Text(listing.summary!, style: theme.textTheme.bodyMedium),
-          ],
+          const SizedBox(height: 2),
+          for (final line in describeListing(listing)) Text(line, style: theme.textTheme.bodyMedium),
           const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -347,6 +371,36 @@ class _AttributeTable extends StatelessWidget {
   }
 }
 
+/// Başlık ve altında madde listesi olan bölümler (donanım, boya/değişen).
+class _GroupedSection extends StatelessWidget {
+  const _GroupedSection({required this.groups});
+
+  final Map<String, String> groups;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final e in groups.entries) ...[
+            Text(e.key, style: theme.textTheme.titleSmall),
+            const SizedBox(height: 2),
+            for (final item in AttributeGroup.items(e.value))
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('•  $item', style: theme.textTheme.bodyMedium),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _PhotoStrip extends StatefulWidget {
   const _PhotoStrip({required this.photos, this.fallbackUrl, this.fallbackPath});
 
@@ -438,7 +492,7 @@ class _PhotoViewer extends StatelessWidget {
           maxScale: 5,
           child: StoredImage(
             localPath: photos[i].localPath,
-            networkUrl: photos[i].fullUrl,
+            networkUrl: photos[i].largeUrl,
             fit: BoxFit.contain,
           ),
         ),

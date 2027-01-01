@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ilan_takip/data/models.dart';
@@ -201,6 +202,148 @@ void main() {
     // Sonraki gerçek fiyat değişimi normal biçimde kaydedilir.
     final r2 = await repo.applyCapture(detail(price: '840.000 TL'), now: day(2));
     expect(r2.changes.single.field, 'price');
+  });
+
+  test('indirilmemiş ve daha iyisi denenmemiş fotoğraflar indirme listesinde kalır', () async {
+    await repo.applyCapture(detail(), now: t0);
+    var pending = await repo.photosToDownload('1234567890');
+    expect(pending, hasLength(3));
+    expect(pending.first.variants.map((v) => v.$2), [
+      'https://i0.shbdn.com/photos/65/53/51/x16_1234567890aaa.jpg',
+      'https://i0.shbdn.com/photos/65/53/51/x5_1234567890aaa.jpg',
+      'https://i0.shbdn.com/photos/65/53/51/1234567890aaa.jpg',
+    ]);
+
+    // Büyük: tamam. Orta: büyüğü sitede yok demektir, yeniden denenmez.
+    await repo.setPhotoLocalPath(pending[0].id, 'photos/a.jpg', PhotoQuality.large);
+    await repo.setPhotoLocalPath(pending[1].id, 'photos/b.jpg', PhotoQuality.medium);
+    expect((await repo.photosToDownload('1234567890')).map((p) => p.key), ['1234567890ccc']);
+
+    // Boyutu belirsiz (bağlantı hatasından sonra alınmış) ve küçük olanlar yeniden denenir.
+    await repo.setPhotoLocalPath(pending[1].id, 'photos/b.jpg', null);
+    await repo.setPhotoLocalPath(pending[2].id, 'photos/c.jpg', PhotoQuality.small);
+    pending = await repo.photosToDownload('1234567890');
+    expect(pending.map((p) => p.key), ['1234567890bbb', '1234567890ccc']);
+    expect(PhotoQuality.isBetter(PhotoQuality.large, pending[0].quality), isTrue);
+    expect(PhotoQuality.isBetter(PhotoQuality.medium, pending[1].quality), isTrue);
+    expect(PhotoQuality.isBetter(PhotoQuality.small, pending[1].quality), isFalse);
+  });
+
+  test('ilk sürümün veritabanı yükseltilir, eski fotoğraflar küçük sayılır', () async {
+    final dir = await Directory.systemTemp.createTemp('ilan_takip_test');
+    final path = '${dir.path}/eski.db';
+    var old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, v) async {
+          await createSchema(db, v);
+          // İlk sürümün şeması: sonradan eklenen sütunlar yok.
+          await db.execute('ALTER TABLE photos DROP COLUMN quality');
+          await db.execute('ALTER TABLE listings DROP COLUMN detail_version');
+        },
+      ),
+    );
+    Map<String, Object?> photo(String key, String? local) => {
+          'listing_id': '1234567890',
+          'key': key,
+          'dir': 'https://i0.shbdn.com/photos/65/53/51/',
+          'local_path': local,
+          'position': 0,
+          'first_seen': 0,
+        };
+    await old.insert('photos', photo('1234567890aaa', 'photos/1234567890/1234567890aaa.jpg'));
+    await old.insert('photos', photo('1234567890bbb', null));
+    await old.close();
+
+    old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(version: schemaVersion, onCreate: createSchema, onUpgrade: upgradeSchema),
+    );
+    final pending = await Repository(old).photosToDownload('1234567890');
+    expect({for (final p in pending) p.key: p.quality}, {
+      '1234567890aaa': PhotoQuality.small,
+      '1234567890bbb': null,
+    });
+    final columns = await old.rawQuery('PRAGMA table_info(listings)');
+    expect(columns.map((c) => c['name']), contains('detail_version'));
+    await old.close();
+    await dir.delete(recursive: true);
+  });
+
+  test('eski okuyucuyla kaydedilmiş ilanda donanım ve boya bilgisinin ilk gelişi değişiklik sayılmaz', () async {
+    ParsedListing mobile({String? damage, String? safety}) => parsePage(
+          damage == null && safety == null
+              ? mobileDetailHtml
+              : mobileDetail(
+                  damage: damage ?? paintedDamage,
+                  safety: safety ?? 'ABS, ESP / VSA, Hava Yastığı (Sürücü), Isofix',
+                ),
+          detailUrl,
+        ).detail!;
+
+    // Eski sürümün kaydı: bu bölümler hiç okunmamış.
+    final legacy = mobile()..attributes.removeWhere((k, _) => AttributeGroup.isGrouped(k));
+    await repo.applyCapture(legacy, now: t0);
+    await db.update('listings', {'detail_version': 1});
+
+    final first = await repo.applyCapture(mobile(), now: day(1));
+    expect(first.changes, isEmpty);
+    final l = (await repo.getListing('1234567890'))!;
+    expect(l.detailVersion, detailParserVersion);
+    expect(l.equipment.keys, ['Güvenlik', 'Multimedya']);
+    expect(l.damage.keys, ['Orijinal']);
+    expect(l.plainAttributes.keys, isNot(contains(startsWith('Donanım'))));
+
+    // Bundan sonraki gerçek değişiklikler kaydedilir.
+    final second = await repo.applyCapture(
+      mobile(damage: paintedDamage, safety: 'ABS, ESP / VSA, Isofix, Şerit Takip Sistemi'),
+      now: day(2),
+    );
+    expect(second.changes.map((c) => c.field).toSet(), {
+      'attr:Donanım · Güvenlik',
+      'attr:Boya/Değişen · Orijinal',
+      'attr:Boya/Değişen · Boyalı',
+      'attr:Boya/Değişen · Değişen',
+    });
+    final painted = second.changes.firstWhere((c) => c.field == 'attr:Boya/Değişen · Boyalı');
+    expect(painted.oldValue, isNull);
+    expect(painted.newValue, 'Kaput, Sol Ön Çamurluk');
+  });
+
+  test('marka, km ve yıla göre sıralar; değeri bilinmeyenler sona kalır', () async {
+    Future<void> add(String id, String brand, String model, String year, String km, int dayNo) async {
+      final p = ParsedListing(
+        id: id,
+        isDetail: true,
+        title: 'İlan $id',
+        price: 100,
+        attributes: {'Marka': brand, 'Seri': model, 'Model': model, 'Yıl': year, 'KM': km},
+      );
+      await repo.applyCapture(p, now: day(dayNo));
+    }
+
+    await add('1000000001', 'Skoda', 'Octavia', '2018', '240.000', 1);
+    await add('1000000002', 'Audi', 'A3 Sportback', '2019', '115.777', 2);
+    await add('1000000003', 'Çelik', 'Araba', '2021', '9.500', 3);
+    await add('1000000004', 'Audi', 'A1', '2019', '80.000', 4);
+    // Yalnızca arama listesinden gelen ilan: yıl ve km bilinmiyor.
+    await repo.applyCapture(ParsedListing(id: '1000000005', isDetail: false, price: 50), now: day(5));
+
+    Future<List<String>> ids(ListingSort sort) async =>
+        [for (final l in await repo.listListings(sort: sort)) l.id.substring(9)];
+
+    expect(await ids(ListingSort.recent), ['5', '4', '3', '2', '1']);
+    expect(await ids(ListingSort.brandModel), ['4', '2', '3', '1', '5']);
+    expect(await ids(ListingSort.kmAsc), ['3', '4', '2', '1', '5']);
+    expect(await ids(ListingSort.kmDesc), ['1', '2', '4', '3', '5']);
+    expect(await ids(ListingSort.yearDesc), ['3', '4', '2', '1', '5']);
+    expect(await ids(ListingSort.yearAsc), ['1', '4', '2', '3', '5']);
+
+    final audi = (await repo.getListing('1000000002'))!;
+    expect(audi.vehicleName, 'Audi A3 Sportback');
+    expect(audi.year, 2019);
+    expect(audi.km, 115777);
   });
 
   test('kaldırıldı işaretlenir, yeniden görülürse aktife döner', () async {

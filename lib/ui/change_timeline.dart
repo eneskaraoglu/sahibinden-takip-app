@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/money.dart';
 import '../data/models.dart';
+import '../parse/parsed.dart';
 import 'widgets.dart';
 
 /// Değişiklikleri kaydedildikleri ana göre gruplayıp yeni olandan eskiye listeler.
@@ -111,6 +112,17 @@ class _ChangeTile extends StatelessWidget {
           } else if (c.newValue == null) {
             title = '${c.attributeName} kaldırıldı';
             detail = 'Önceki değer: ${c.oldValue}';
+          } else if (AttributeGroup.isGrouped(c.attributeName)) {
+            // Liste halindeki bölümlerde tüm listeyi değil, farkı göster.
+            final before = AttributeGroup.items(c.oldValue).toSet();
+            final after = AttributeGroup.items(c.newValue).toSet();
+            final added = after.difference(before);
+            final removed = before.difference(after);
+            title = '${c.attributeName} değişti';
+            detail = [
+              if (added.isNotEmpty) 'Eklendi: ${added.join(', ')}',
+              if (removed.isNotEmpty) 'Çıkarıldı: ${removed.join(', ')}',
+            ].join('\n');
           } else {
             title = '${c.attributeName} değişti';
             detail = '${c.oldValue} → ${c.newValue}';

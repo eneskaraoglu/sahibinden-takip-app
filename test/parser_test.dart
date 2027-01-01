@@ -90,7 +90,7 @@ void main() {
     test('fotoğrafları tekilleştirir ve benzer ilanların fotoğrafını almaz', () {
       final d = parsePage(detailHtml(), detailUrl).detail!;
       expect(d.photos.map((p) => p.key), ['1234567890aaa', '1234567890bbb', '1234567890ccc']);
-      expect(d.photos.first.fullUrl, 'https://i0.shbdn.com/photos/65/53/51/1234567890aaa.jpg');
+      expect(d.photos.first.smallUrl, 'https://i0.shbdn.com/photos/65/53/51/1234567890aaa.jpg');
       expect(d.thumbUrl, 'https://i0.shbdn.com/photos/65/53/51/x5_1234567890aaa.jpg');
     });
 
@@ -123,8 +123,35 @@ void main() {
 
     test('fiyat ve ilan no özellik sayılmaz', () {
       final d = parsePage(mobileDetailHtml, detailUrl).detail!;
-      expect(d.attributes.keys, ['İlan Tarihi', 'Marka', 'Seri', 'Model', 'Yıl', 'KM', 'Takas']);
+      final plain = d.attributes.keys.where((k) => !AttributeGroup.isGrouped(k));
+      expect(plain, ['İlan Tarihi', 'Marka', 'Seri', 'Model', 'Yıl', 'KM', 'Takas']);
       expect(d.summary, 'Skoda Octavia 1.6 TDI Optimal · 2018 · 240.000 km');
+    });
+
+    test('donanımı gruplarıyla okur', () {
+      final d = parsePage(mobileDetailHtml, detailUrl).detail!;
+      final equipment = AttributeGroup.of(d.attributes, AttributeGroup.equipment);
+      expect(equipment.keys, ['Güvenlik', 'Multimedya']);
+      expect(AttributeGroup.items(equipment['Güvenlik']), [
+        'ABS',
+        'ESP / VSA',
+        'Hava Yastığı (Sürücü)',
+        'Isofix',
+      ]);
+      expect(equipment['Multimedya'], 'Android Auto, Apple CarPlay');
+    });
+
+    test('boya ve değişen bilgisini durumlarına göre okur', () {
+      final original = parsePage(mobileDetailHtml, detailUrl).detail!;
+      expect(AttributeGroup.of(original.attributes, AttributeGroup.damage), {
+        'Orijinal': 'Aracın tüm parçaları orijinaldır. Değişen ve boyalı parçası bulunmamaktadır.',
+      });
+
+      final painted = parsePage(mobileDetail(damage: paintedDamage), detailUrl).detail!;
+      expect(AttributeGroup.of(painted.attributes, AttributeGroup.damage), {
+        'Boyalı': 'Kaput, Sol Ön Çamurluk',
+        'Değişen': 'Sağ Arka Kapı',
+      });
     });
 
     test('masaüstü sayfayla aynı alanları üretir', () {

@@ -6,7 +6,21 @@ import 'package:sqflite/sqflite.dart';
 import '../parse/parsed.dart';
 import 'models.dart';
 
-const schemaVersion = 1;
+const schemaVersion = 3;
+
+/// Eski sürümle oluşturulmuş veritabanını günceller (yedekten geri yüklenenler dahil).
+Future<void> upgradeSchema(Database db, int oldVersion, int newVersion) async {
+  if (oldVersion < 2) {
+    // İlk sürüm fotoğrafların en küçük boyutunu indiriyordu; büyükleri
+    // sonradan indirilebilsin diye mevcut dosyalar "küçük" olarak işaretlenir.
+    await db.execute('ALTER TABLE photos ADD COLUMN quality TEXT');
+    await db.execute("UPDATE photos SET quality = 'small' WHERE local_path IS NOT NULL");
+  }
+  if (oldVersion < 3) {
+    // Mevcut ilanlar, donanım ve boya/değişen bölümlerini okumayan ilk okuyucuyla kaydedildi.
+    await db.execute('ALTER TABLE listings ADD COLUMN detail_version INTEGER NOT NULL DEFAULT 1');
+  }
+}
 
 Future<void> createSchema(Database db, int version) async {
   await db.execute('''
@@ -27,6 +41,7 @@ Future<void> createSchema(Database db, int version) async {
       thumb_path TEXT,
       status TEXT NOT NULL DEFAULT 'active',
       has_detail INTEGER NOT NULL DEFAULT 0,
+      detail_version INTEGER NOT NULL DEFAULT 1,
       first_seen INTEGER NOT NULL,
       last_seen INTEGER NOT NULL,
       last_changed INTEGER,
@@ -63,6 +78,7 @@ Future<void> createSchema(Database db, int version) async {
       key TEXT NOT NULL,
       dir TEXT NOT NULL,
       local_path TEXT,
+      quality TEXT,
       position INTEGER NOT NULL,
       first_seen INTEGER NOT NULL,
       removed_at INTEGER,
@@ -90,6 +106,19 @@ Future<void> createSchema(Database db, int version) async {
 }
 
 enum ListingFilter { all, priceChanged, removed }
+
+enum ListingSort {
+  recent('Son değişen'),
+  brandModel('Marka / model (A → Z)'),
+  kmAsc('KM (düşükten yükseğe)'),
+  kmDesc('KM (yüksekten düşüğe)'),
+  yearDesc('Yıl (yeniden eskiye)'),
+  yearAsc('Yıl (eskiden yeniye)');
+
+  const ListingSort(this.label);
+
+  final String label;
+}
 
 class CaptureResult {
   CaptureResult({
@@ -197,6 +226,7 @@ class Repository {
         'thumb_url': p.thumbUrl,
         'status': ListingStatus.active,
         'has_detail': p.isDetail ? 1 : 0,
+        'detail_version': detailParserVersion,
         'first_seen': ms,
         'last_seen': ms,
       });
@@ -243,6 +273,7 @@ class Repository {
       if (p.isDetail) {
         final firstDetail = !old.hasDetail;
         update['has_detail'] = 1;
+        update['detail_version'] = detailParserVersion;
         if (firstDetail) writeSnapshot = true;
 
         if (p.location != null && old.location != null && p.location != old.location) {
@@ -263,7 +294,10 @@ class Repository {
             // İlk sürüm mobil sayfadaki fiyatı "Fiyat" özelliği olarak kaydediyordu;
             // fiyat artık ayrı izlendiği için o eski satır karşılaştırmaya girmez.
             final keys = <String>{...old.attributes.keys, ...p.attributes.keys}..remove('Fiyat');
+            // Eski okuyucunun hiç okumadığı bölümlerin ilk kez gelmesi değişiklik değildir.
+            final unread = AttributeGroup.introducedAfter(old.detailVersion);
             for (final k in keys) {
+              if (unread.any(k.startsWith)) continue;
               final a = old.attributes[k];
               final b = p.attributes[k];
               if (a != b) change('${ChangeField.attrPrefix}$k', a, b);
@@ -431,6 +465,7 @@ class Repository {
 
   Future<List<Listing>> listListings({
     ListingFilter filter = ListingFilter.all,
+    ListingSort sort = ListingSort.recent,
     String query = '',
     int? searchId,
   }) async {
@@ -453,6 +488,7 @@ class Repository {
         '${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'}'
         ' ORDER BY COALESCE(l.last_changed, l.first_seen) DESC, l.id DESC';
     final all = (await db.rawQuery(sql, args)).map(Listing.fromMap).toList();
+    sortListings(all, sort);
     final needle = foldForSearch(query.trim());
     if (needle.isEmpty) return all;
     return all.where((l) {
@@ -477,18 +513,28 @@ class Repository {
     return rows.map(PhotoRow.fromMap).toList();
   }
 
+  /// İndirilmemiş ya da daha iyisi henüz denenmemiş fotoğraflar. Orta boyutta
+  /// kayıtlı olanlar listeye girmez: o kayıt, büyük boyutun sitede olmadığı
+  /// görüldükten sonra yapılır.
   Future<List<PhotoRow>> photosToDownload(String id) async {
     final rows = await db.query(
       'photos',
-      where: 'listing_id = ? AND local_path IS NULL AND removed_at IS NULL',
+      where: 'listing_id = ? AND removed_at IS NULL AND '
+          "(local_path IS NULL OR quality IS NULL OR quality = '${PhotoQuality.small}')",
       whereArgs: [id],
       orderBy: 'position',
     );
     return rows.map(PhotoRow.fromMap).toList();
   }
 
-  Future<void> setPhotoLocalPath(int photoId, String relativePath) async {
-    await db.update('photos', {'local_path': relativePath}, where: 'id = ?', whereArgs: [photoId]);
+  /// [quality] null ise dosya kayıtlıdır ama daha iyisi sonra yeniden denenir.
+  Future<void> setPhotoLocalPath(int photoId, String relativePath, String? quality) async {
+    await db.update(
+      'photos',
+      {'local_path': relativePath, 'quality': quality},
+      where: 'id = ?',
+      whereArgs: [photoId],
+    );
     _bump();
   }
 
@@ -568,6 +614,45 @@ class Repository {
   }
 }
 
+/// Listeyi yerinde sıralar. Sıralama değeri bilinmeyen ilanlar (örn. yalnızca
+/// arama listesinden kaydedilmiş, yılı ve km'si okunmamış olanlar) sona kalır;
+/// eşit olanlar "son değişen" sırasını korur.
+void sortListings(List<Listing> items, ListingSort sort) {
+  if (sort == ListingSort.recent) return; // sorgu zaten bu sırada döner
+
+  int byNumber(int? a, int? b, {required bool ascending}) {
+    if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+    return ascending ? a.compareTo(b) : b.compareTo(a);
+  }
+
+  String? nameKey(Listing l) {
+    final name = l.vehicleName ?? l.summary;
+    return name == null ? null : foldForSort(name);
+  }
+
+  final order = {for (var i = 0; i < items.length; i++) items[i].id: i};
+  items.sort((a, b) {
+    final int c;
+    switch (sort) {
+      case ListingSort.recent:
+        c = 0;
+      case ListingSort.brandModel:
+        final x = nameKey(a);
+        final y = nameKey(b);
+        c = (x == null || y == null) ? (x == null ? (y == null ? 0 : 1) : -1) : x.compareTo(y);
+      case ListingSort.kmAsc:
+        c = byNumber(a.km, b.km, ascending: true);
+      case ListingSort.kmDesc:
+        c = byNumber(a.km, b.km, ascending: false);
+      case ListingSort.yearAsc:
+        c = byNumber(a.year, b.year, ascending: true);
+      case ListingSort.yearDesc:
+        c = byNumber(a.year, b.year, ascending: false);
+    }
+    return c != 0 ? c : order[a.id]!.compareTo(order[b.id]!);
+  });
+}
+
 /// Arama listeleri uzun başlıkları kısaltabildiği için, listeden gelen başlık
 /// ötekinin başlangıcıysa aynı sayılır.
 bool _sameTitle(String a, String b, {required bool lenient}) {
@@ -578,6 +663,14 @@ bool _sameTitle(String a, String b, {required bool lenient}) {
   if (!lenient || x.isEmpty || y.isEmpty) return false;
   return x.startsWith(y) || y.startsWith(x);
 }
+
+/// Alfabetik sıralama anahtarı: Türkçe harfler en yakın Latin harfinin yanına düşer.
+String foldForSort(String s) => foldForSearch(s)
+    .replaceAll('ç', 'c')
+    .replaceAll('ğ', 'g')
+    .replaceAll('ö', 'o')
+    .replaceAll('ş', 's')
+    .replaceAll('ü', 'u');
 
 /// Türkçe harfleri de kapsayan, büyük/küçük harfe duyarsız karşılaştırma için.
 String foldForSearch(String s) => s

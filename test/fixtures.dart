@@ -126,7 +126,24 @@ const challengeHtml = '''
 /// Sitenin mobil ilan sayfası yapısı örnek alınarak hazırlanmış sayfa: fiyat
 /// özellik listesinin içindedir, açıklama ayrı bir alt sayfadadır, konum
 /// parça parça linklerden oluşur.
-const mobileDetailHtml = """
+final mobileDetailHtml = mobileDetail();
+
+const _originalDamage = '''
+   <li class="pair-title other-pair">Orijinal</li>
+   <li class="selected-damage">Aracın tüm parçaları orijinaldır. Değişen ve boyalı parçası bulunmamaktadır.</li>''';
+
+const paintedDamage = '''
+   <li class="pair-title painted-pair">Boyalı</li>
+   <li class="selected-damage">Kaput</li>
+   <li class="selected-damage">Sol Ön Çamurluk</li>
+   <li class="pair-title changed-pair">Değişen</li>
+   <li class="selected-damage">Sağ Arka Kapı</li>''';
+
+String mobileDetail({
+  String damage = _originalDamage,
+  String safety = 'ABS, ESP / VSA, Hava Yastığı (Sürücü), Isofix',
+}) =>
+    """
 <!DOCTYPE html><html><head><title>TEMİZ AİLE ARACI</title>
 <link rel="canonical" href="$detailUrl">
 <script type="application/ld+json">
@@ -162,6 +179,16 @@ const mobileDetailHtml = """
  <div class="classified-info-item"><dt> KM</dt><dd class="">240.000</dd></div>
  <div class="classified-info-item"><dt> Takas</dt><dd class="">Evet</dd></div>
 </dl>
+<div class="detail-group-specification"><span>BOYA, DEĞİŞEN VE EKSPERTİZ BİLGİSİ</span></div>
+<div class="detail-group-container"><div class="car-parts"> </div>
+ <div class="car-damage-info-list"><ul>$damage
+ </ul></div></div>
+<div class="detail-group-specification"><span> DONANIM BİLGİLERİ</span></div>
+<div class="detail-group-container">
+ <ul class="detail-group"><li><h3> Güvenlik</h3><span> $safety</span></li></ul>
+ <ul class="detail-group"><li><h3> Multimedya</h3><span> Android Auto, Apple CarPlay</span></li></ul>
+</div>
+<ul class="tech"><li class="equipment-spec-list"><strong> Klima</strong><span class="checkmark"></span></li></ul>
 <p class="description">Yapay zeka ile fotoğraflar hazırlanıyor.</p>
 <section><div class="bottom-sheet-dialog-content" id="descriptionBottomSheet">
  Araç temizdir.<br><br>Takas olur.<br>Pazarlık payı vardır.</div></section>

@@ -23,6 +23,9 @@ class _ListingListState extends State<ListingList> {
   final _services = Services.instance;
   final _queryController = TextEditingController();
   ListingFilter _filter = ListingFilter.all;
+
+  /// Seçilen sıralama ekranlar arasında (uygulama kapanana kadar) korunur.
+  static ListingSort _sort = ListingSort.recent;
   List<Listing>? _items;
   int _loadSeq = 0;
 
@@ -44,6 +47,7 @@ class _ListingListState extends State<ListingList> {
     final seq = ++_loadSeq;
     final items = await _services.repo.listListings(
       filter: _filter,
+      sort: _sort,
       query: _queryController.text,
       searchId: widget.searchId,
     );
@@ -85,30 +89,66 @@ class _ListingListState extends State<ListingList> {
             ),
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              for (final (filter, label) in const [
-                (ListingFilter.all, 'Tümü'),
-                (ListingFilter.priceChanged, 'Fiyatı değişen'),
-                (ListingFilter.removed, 'Kaldırılan'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(label),
-                    selected: _filter == filter,
-                    onSelected: (_) {
-                      setState(() => _filter = filter);
-                      _load();
-                    },
-                  ),
+        Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 0, 8),
+                child: Row(
+                  children: [
+                    for (final (filter, label) in const [
+                      (ListingFilter.all, 'Tümü'),
+                      (ListingFilter.priceChanged, 'Fiyatı değişen'),
+                      (ListingFilter.removed, 'Kaldırılan'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _filter == filter,
+                          onSelected: (_) {
+                            setState(() => _filter = filter);
+                            _load();
+                          },
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+            PopupMenuButton<ListingSort>(
+              tooltip: 'Sırala',
+              icon: Badge(
+                isLabelVisible: _sort != ListingSort.recent,
+                child: const Icon(Icons.sort),
+              ),
+              initialValue: _sort,
+              onSelected: (sort) {
+                setState(() => _sort = sort);
+                _load();
+              },
+              itemBuilder: (_) => [
+                for (final sort in ListingSort.values)
+                  CheckedPopupMenuItem(value: sort, checked: sort == _sort, child: Text(sort.label)),
+              ],
+            ),
+            const SizedBox(width: 4),
+          ],
         ),
+        if (_sort != ListingSort.recent)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Sıralama: ${_sort.label}',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ),
+          ),
         Expanded(
           child: items.isEmpty
               ? const EmptyState(
@@ -137,6 +177,7 @@ class ListingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final detail = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     return InkWell(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => ListingPage(listingId: listing.id)),
@@ -172,8 +213,8 @@ class ListingTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                   ),
-                  if (listing.summary != null)
-                    Text(listing.summary!, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                  for (final line in describeListing(listing))
+                    Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: detail),
                   const SizedBox(height: 4),
                   Row(
                     children: [
@@ -190,8 +231,9 @@ class ListingTile extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     [
-                      if (listing.location != null) listing.location!,
-                      'son görülme ${formatDate(listing.lastSeen)}',
+                      // Dar satıra sığsın diye yalnızca il ve ilçe; mahalle ilan sayfasında.
+                      if (listing.location != null) listing.location!.split(' / ').take(2).join(' / '),
+                      'son görülme ${formatShortDate(listing.lastSeen)}',
                     ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

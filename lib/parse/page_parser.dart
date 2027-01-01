@@ -193,6 +193,40 @@ Map<String, String> _detailAttributes(Document doc) {
       }
     }
   }
+  out.addAll(_groupedAttributes(doc));
+  return out;
+}
+
+/// Donanım ve boya/değişen bölümlerini okur (bkz. [AttributeGroup]).
+Map<String, String> _groupedAttributes(Document doc) {
+  final out = <String, String>{};
+
+  // Donanım: her grup bir başlık ve virgülle ayrılmış özellik listesidir.
+  for (final li in doc.querySelectorAll('ul.detail-group > li')) {
+    final heading = _clean(li.querySelector('h3')?.text);
+    final value = _clean(li.querySelector('span')?.text);
+    if (heading == null || value == null) continue;
+    out.putIfAbsent('${AttributeGroup.equipment}$heading', () => value);
+  }
+
+  // Boya/değişen: bir durum başlığı (Boyalı, Değişen, Orijinal ...) ve
+  // ardından o durumdaki parçalar gelir.
+  final groups = <String, List<String>>{};
+  for (final list in doc.querySelectorAll('.car-damage-info-list')) {
+    var current = 'Bilgi';
+    for (final li in list.querySelectorAll('li')) {
+      final text = _clean(li.text);
+      if (text == null) continue;
+      if (li.classes.contains('pair-title')) {
+        current = text;
+      } else {
+        groups.putIfAbsent(current, () => <String>[]).add(text);
+      }
+    }
+  }
+  groups.forEach((status, parts) {
+    out['${AttributeGroup.damage}$status'] = parts.join(AttributeGroup.separator);
+  });
   return out;
 }
 
@@ -277,7 +311,7 @@ String? summarizeAttributes(Map<String, String> attrs, String? category) {
 
   const skip = {'İlan Tarihi', 'Kimden', 'Takas'};
   for (final e in attrs.entries) {
-    if (skip.contains(e.key)) continue;
+    if (skip.contains(e.key) || AttributeGroup.isGrouped(e.key)) continue;
     parts.add('${e.key}: ${e.value}');
     if (parts.length == 3) break;
   }

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../parse/parsed.dart';
+
 class ListingStatus {
   static const active = 'active';
   static const removed = 'removed';
@@ -25,6 +27,7 @@ class Listing {
     required this.lastSeen,
     required this.changeCount,
     required this.attributes,
+    this.detailVersion = 1,
     this.url,
     this.title,
     this.summary,
@@ -57,6 +60,7 @@ class Listing {
         thumbPath: m['thumb_path'] as String?,
         status: m['status']! as String,
         hasDetail: (m['has_detail'] as int? ?? 0) != 0,
+        detailVersion: m['detail_version'] as int? ?? 1,
         firstSeen: _date(m['first_seen'])!,
         lastSeen: _date(m['last_seen'])!,
         lastChanged: _date(m['last_changed']),
@@ -81,6 +85,9 @@ class Listing {
   final String? thumbPath;
   final String status;
   final bool hasDetail;
+
+  /// İlan sayfasını en son okuyan okuyucunun sürümü ([detailParserVersion]).
+  final int detailVersion;
   final DateTime firstSeen;
   final DateTime lastSeen;
   final DateTime? lastChanged;
@@ -88,6 +95,32 @@ class Listing {
 
   bool get isRemoved => status == ListingStatus.removed;
   String get displayTitle => title ?? 'İlan $id';
+
+  /// Marka ve model, örn. "Audi A3 Sportback 30 TDI Sport". Araç değilse null.
+  String? get vehicleName {
+    final series = attributes['Seri'];
+    final model = attributes['Model'];
+    // Model çoğu zaman seri adını da içerir ("A3" + "A3 Sportback"): tekrar etmesin.
+    final showSeries = series != null && !(model?.startsWith(series) ?? false);
+    final name = [attributes['Marka'], if (showSeries) series, model].whereType<String>().join(' ');
+    return name.isEmpty ? null : name;
+  }
+
+  int? get year => int.tryParse(attributes['Yıl']?.trim() ?? '');
+
+  int? get km {
+    final digits = attributes['KM']?.replaceAll(RegExp(r'\D'), '') ?? '';
+    return digits.isEmpty ? null : int.tryParse(digits);
+  }
+
+  /// Sayfadaki özellik tablosu (donanım gibi liste halindeki bölümler hariç).
+  Map<String, String> get plainAttributes => {
+        for (final e in attributes.entries)
+          if (!AttributeGroup.isGrouped(e.key)) e.key: e.value,
+      };
+
+  Map<String, String> get equipment => AttributeGroup.of(attributes, AttributeGroup.equipment);
+  Map<String, String> get damage => AttributeGroup.of(attributes, AttributeGroup.damage);
 }
 
 class ChangeRecord {
@@ -120,6 +153,18 @@ class ChangeRecord {
   String get attributeName => field.substring(ChangeField.attrPrefix.length);
 }
 
+/// İndirilen fotoğrafın boyutu; site aynı fotoğrafı üç boyutta sunar.
+class PhotoQuality {
+  static const large = 'large'; // 1600x1200
+  static const medium = 'medium'; // 528x396
+  static const small = 'small'; // 480x360
+
+  static const _order = [small, medium, large];
+
+  /// [a], [b]'den daha iyi mi? Bilinmeyen (null) en düşük sayılır.
+  static bool isBetter(String a, String? b) => _order.indexOf(a) > (b == null ? -1 : _order.indexOf(b));
+}
+
 class PhotoRow {
   PhotoRow({
     required this.id,
@@ -129,6 +174,7 @@ class PhotoRow {
     required this.position,
     required this.firstSeen,
     this.localPath,
+    this.quality,
     this.removedAt,
   });
 
@@ -138,6 +184,7 @@ class PhotoRow {
         key: m['key']! as String,
         dir: m['dir']! as String,
         localPath: m['local_path'] as String?,
+        quality: m['quality'] as String?,
         position: m['position']! as int,
         firstSeen: _date(m['first_seen'])!,
         removedAt: _date(m['removed_at']),
@@ -150,14 +197,25 @@ class PhotoRow {
 
   /// Veri klasörüne göre göreli yol; henüz indirilmediyse null.
   final String? localPath;
+
+  /// İndirilmiş dosyanın boyutu ([PhotoQuality]); indirilmediyse null.
+  final String? quality;
   final int position;
   final DateTime firstSeen;
 
   /// İlandan çıkarıldığı an; hâlâ ilandaysa null.
   final DateTime? removedAt;
 
-  String get fullUrl => '$dir$key.jpg';
+  String get largeUrl => '${dir}x16_$key.jpg';
   String get mediumUrl => '${dir}x5_$key.jpg';
+  String get smallUrl => '$dir$key.jpg';
+
+  /// En iyiden en kötüye indirme seçenekleri.
+  List<(String quality, String url)> get variants => [
+        (PhotoQuality.large, largeUrl),
+        (PhotoQuality.medium, mediumUrl),
+        (PhotoQuality.small, smallUrl),
+      ];
 }
 
 class SavedSearch {

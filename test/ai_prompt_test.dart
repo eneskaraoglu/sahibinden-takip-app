@@ -1,0 +1,107 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ilan_takip/core/ai_prompt.dart';
+import 'package:ilan_takip/data/models.dart';
+import 'package:intl/date_symbol_data_local.dart';
+
+Listing listing({Map<String, String>? attributes, String status = ListingStatus.active}) => Listing(
+      id: '1234567890',
+      url: 'https://www.sahibinden.com/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay',
+      title: 'TEMİZ AİLE ARACI',
+      category: 'Vasıta > Otomobil > Skoda',
+      location: 'Tekirdağ / Çorlu / Önerler Mh.',
+      price: 815000,
+      currency: 'TL',
+      firstPrice: 865000,
+      prevPrice: 865000,
+      description: 'Araç temizdir.\nTakas olur.',
+      attributes: attributes ??
+          {
+            'Marka': 'Skoda',
+            'Seri': 'Octavia',
+            'Model': '1.6 TDI Optimal',
+            'Yıl': '2018',
+            'KM': '120.000',
+            'Donanım · Güvenlik': 'ABS, ESP / VSA, Isofix',
+            'Boya/Değişen · Boyalı': 'Kaput, Sol Ön Çamurluk',
+          },
+      status: status,
+      hasDetail: true,
+      firstSeen: DateTime(2027, 1, 1, 10),
+      lastSeen: DateTime(2027, 1, 9, 18),
+      changeCount: 0,
+    );
+
+ChangeRecord change(int day, String field, String? oldValue, String? newValue) => ChangeRecord(
+      listingId: '1234567890',
+      at: DateTime(2027, 1, day),
+      field: field,
+      oldValue: oldValue,
+      newValue: newValue,
+    );
+
+void main() {
+  setUpAll(() => initializeDateFormatting('tr'));
+
+  test('araç ilanı için soruları ve ilanın tüm metnini içerir', () {
+    final prompt = buildAiPrompt(listing(), const []);
+
+    expect(prompt, startsWith('Aşağıda bir ikinci el araç ilanının bilgileri var.'));
+    expect(prompt, contains('Bu marka, model ve motor için bilinen olumlu ve olumsuz yönler'));
+    expect(prompt, contains('nelere dikkat etmeliyim'));
+    expect(prompt, contains('bilmediğin şeyi uydurma'));
+
+    expect(prompt, contains('Başlık: TEMİZ AİLE ARACI'));
+    expect(prompt, contains('Araç: Skoda Octavia 1.6 TDI Optimal'));
+    expect(prompt, contains('Fiyat: 815.000 TL'));
+    expect(prompt, contains('Konum: Tekirdağ / Çorlu / Önerler Mh.'));
+    expect(prompt, contains('--- ÖZELLİKLER ---\nMarka: Skoda\n'));
+    expect(prompt, contains('KM: 120.000'));
+    expect(prompt, contains('--- BOYA VE DEĞİŞEN ---\nBoyalı: Kaput, Sol Ön Çamurluk'));
+    expect(prompt, contains('--- DONANIM ---\nGüvenlik: ABS, ESP / VSA, Isofix'));
+    expect(prompt, contains('--- AÇIKLAMA (satıcının yazdığı metin) ---\nAraç temizdir.\nTakas olur.'));
+
+    // Liste halindeki bölümler özellik tablosunda tekrar etmez.
+    expect(prompt, isNot(contains('Donanım · Güvenlik')));
+    expect(prompt, contains('1 Ocak 2027: ilk kayıt, fiyat 865.000 TL'));
+    expect(prompt, contains('İlk kayıttan bu yana değişiklik kaydedilmedi.'));
+    expect(prompt, endsWith('9 Ocak 2027: ilanın son görüldüğü tarih'));
+  });
+
+  test('takip geçmişini eskiden yeniye yazar', () {
+    final prompt = buildAiPrompt(listing(), [
+      change(7, 'attr:Donanım · Güvenlik', 'ABS, Isofix', 'ABS, ESP / VSA, Isofix'),
+      change(5, ChangeField.photos, jsonEncode(['a']), jsonEncode(['b', 'c'])),
+      change(3, ChangeField.price, '865000 TL', '815000 TL'),
+      change(3, 'attr:KM', '240.000', '120.000'),
+      change(5, ChangeField.description, 'eski', 'yeni'),
+      change(8, 'attr:Boya/Değişen · Boyalı', null, 'Kaput, Sol Ön Çamurluk'),
+    ]);
+    final history = prompt.substring(prompt.indexOf('--- TAKİP GEÇMİŞİ'));
+    final lines = history.split('\n').skip(1).toList();
+    expect(lines, [
+      '1 Ocak 2027: ilk kayıt, fiyat 865.000 TL',
+      '3 Ocak 2027: fiyat 865.000 TL → 815.000 TL (-%5,8)',
+      '3 Ocak 2027: KM değişti: 240.000 → 120.000',
+      '5 Ocak 2027: fotoğraflar değişti: 2 eklendi, 1 çıkarıldı',
+      '5 Ocak 2027: açıklama metni değiştirildi',
+      '7 Ocak 2027: Donanım · Güvenlik değişti: eklendi: ESP / VSA',
+      '8 Ocak 2027: Boya/Değişen · Boyalı eklendi: Kaput, Sol Ön Çamurluk',
+      '9 Ocak 2027: ilanın son görüldüğü tarih',
+    ]);
+  });
+
+  test('araç olmayan ilanda genel sorular kullanılır, kaldırılan ilan belirtilir', () {
+    final prompt = buildAiPrompt(
+      listing(attributes: {'m² (Brüt)': '120', 'Oda Sayısı': '3+1'}, status: ListingStatus.removed),
+      [change(6, ChangeField.status, ListingStatus.active, ListingStatus.removed)],
+    );
+    expect(prompt, startsWith('Aşağıda bir ilanın bilgileri var.'));
+    expect(prompt, isNot(contains('ikinci el araç')));
+    expect(prompt, isNot(contains('\nAraç: ')));
+    expect(prompt, contains('Durum: İlan yayından kaldırılmış'));
+    expect(prompt, contains('Oda Sayısı: 3+1'));
+    expect(prompt, contains('6 Ocak 2027: ilan yayından kalktı'));
+  });
+}
