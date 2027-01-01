@@ -7,6 +7,7 @@ import '../core/money.dart';
 import '../data/models.dart';
 import '../data/services.dart';
 import '../parse/parsed.dart';
+import 'ai_prompt_page.dart';
 import 'capture_page.dart';
 import 'change_timeline.dart';
 import 'price_chart.dart';
@@ -97,8 +98,14 @@ class _ListingPageState extends State<ListingPage> {
   /// İlanın tüm metnini hazır sorularla birlikte paylaş menüsüne verir;
   /// kullanıcı oradan istediği yapay zekâ uygulamasını seçer.
   Future<void> _askAi(_ListingData data) async {
-    final prompt = buildAiPrompt(data.listing, data.changes);
+    final prompt = await _aiPrompt(data);
     await SharePlus.instance.share(ShareParams(text: prompt, subject: data.listing.displayTitle));
+  }
+
+  /// Kullanıcının düzenlediği sorularla birlikte gönderilecek metin.
+  Future<String> _aiPrompt(_ListingData data) async {
+    final texts = await Services.instance.aiPrompts.load();
+    return buildAiPrompt(data.listing, data.changes, texts: texts);
   }
 
   Future<void> _toggleStatus(Listing listing) async {
@@ -161,8 +168,10 @@ class _ListingPageState extends State<ListingPage> {
                 case 'ai':
                   await _askAi(data);
                 case 'prompt':
-                  await Clipboard.setData(ClipboardData(text: buildAiPrompt(listing, data.changes)));
+                  await Clipboard.setData(ClipboardData(text: await _aiPrompt(data)));
                   if (mounted) _toast('Soru metni kopyalandı; yapay zekâ uygulamasına yapıştırabilirsin.');
+                case 'questions':
+                  if (context.mounted) await AiPromptPage.open(context);
                 case 'copy':
                   await Clipboard.setData(ClipboardData(text: listing.url ?? listing.id));
                   if (mounted) _toast('Link kopyalandı.');
@@ -177,6 +186,7 @@ class _ListingPageState extends State<ListingPage> {
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'ai', child: Text('Yapay zekâya yorumlat')),
               const PopupMenuItem(value: 'prompt', child: Text('Soru metnini kopyala')),
+              const PopupMenuItem(value: 'questions', child: Text('Soruları düzenle')),
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'copy', child: Text('Linki kopyala')),
               const PopupMenuItem(value: 'photos', child: Text('Eksik fotoğrafları indir')),

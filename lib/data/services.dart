@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'ai_prompt_store.dart';
 import 'photo_store.dart';
 import 'repository.dart';
 import 'storage.dart';
@@ -19,6 +20,7 @@ class Services {
   late Database _db;
   late Repository repo;
   late final PhotoStore photos = PhotoStore(() => repo, storage);
+  late final AiPromptStore aiPrompts = AiPromptStore(storage);
 
   static Future<Services> init() async {
     final services = Services._(await AppStorage.open());

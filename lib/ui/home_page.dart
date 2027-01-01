@@ -8,6 +8,7 @@ import '../core/share_channel.dart';
 import '../data/backup.dart';
 import '../data/models.dart';
 import '../data/services.dart';
+import 'ai_prompt_page.dart';
 import 'capture_page.dart';
 import 'listing_list.dart';
 import 'search_page.dart';
@@ -150,8 +151,14 @@ class _HomePageState extends State<HomePage> {
         actions: [
           PopupMenuButton<String>(
             enabled: !_busy,
-            onSelected: (value) => value == 'backup' ? _backup() : _restore(),
+            onSelected: (value) => switch (value) {
+              'questions' => AiPromptPage.open(context),
+              'backup' => _backup(),
+              _ => _restore(),
+            },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'questions', child: Text('Yapay zekâ soruları')),
+              PopupMenuDivider(),
               PopupMenuItem(value: 'backup', child: Text('Yedekle')),
               PopupMenuItem(value: 'restore', child: Text('Yedekten geri yükle')),
             ],

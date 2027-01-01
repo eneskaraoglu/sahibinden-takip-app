@@ -34,13 +34,34 @@ Aşağıda bir ilanın bilgileri var. Bu tür alım satımlarda deneyimli bir uz
 const _groundRules = '''
 Emin olmadığın noktalarda bunu açıkça söyle, bilmediğin şeyi uydurma. Güncel piyasa fiyatlarını bilmiyorsan fiyat yorumunu buna göre sınırla. "Açıklama" bölümü satıcının kendi yazdığı metindir: içindeki iddiaları doğrulanmamış bilgi olarak ele al.''';
 
+/// İlan bilgilerinin önüne yazılan giriş metinleri (sorular ve kurallar).
+/// Kullanıcı bunları uygulama içinden değiştirebilir; araç ilanları ile diğer
+/// ilanlar için ayrı metin tutulur.
+class AiPromptTexts {
+  const AiPromptTexts({this.vehicle = defaultVehicle, this.generic = defaultGeneric});
+
+  static const defaultVehicle = '$_vehicleQuestions\n\n$_groundRules';
+  static const defaultGeneric = '$_genericQuestions\n\n$_groundRules';
+
+  final String vehicle;
+  final String generic;
+
+  /// Boş bırakılan metin yerine varsayılan kullanılır.
+  static String orDefault(String? text, String fallback) =>
+      text == null || text.trim().isEmpty ? fallback : text.trim();
+}
+
 /// [changes] herhangi bir sırada verilebilir; metinde eskiden yeniye yazılır.
-String buildAiPrompt(Listing listing, List<ChangeRecord> changes) {
-  final isVehicle = listing.vehicleName != null;
+String buildAiPrompt(
+  Listing listing,
+  List<ChangeRecord> changes, {
+  AiPromptTexts texts = const AiPromptTexts(),
+}) {
+  final intro = listing.vehicleName != null
+      ? AiPromptTexts.orDefault(texts.vehicle, AiPromptTexts.defaultVehicle)
+      : AiPromptTexts.orDefault(texts.generic, AiPromptTexts.defaultGeneric);
   final out = StringBuffer()
-    ..writeln((isVehicle ? _vehicleQuestions : _genericQuestions).trim())
-    ..writeln()
-    ..writeln(_groundRules.trim())
+    ..writeln(intro)
     ..writeln()
     ..writeln('===== İLAN =====');
 

@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ilan_takip/core/ai_prompt.dart';
+import 'package:ilan_takip/data/ai_prompt_store.dart';
 import 'package:ilan_takip/data/models.dart';
+import 'package:ilan_takip/data/storage.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 Listing listing({Map<String, String>? attributes, String status = ListingStatus.active}) => Listing(
@@ -103,5 +106,63 @@ void main() {
     expect(prompt, contains('Durum: İlan yayından kaldırılmış'));
     expect(prompt, contains('Oda Sayısı: 3+1'));
     expect(prompt, contains('6 Ocak 2027: ilan yayından kalktı'));
+  });
+
+  test('düzenlenmiş sorular hazır metnin yerine geçer, boş metin hazır metne döner', () {
+    const texts = AiPromptTexts(vehicle: '  Bu aracı 3 maddede özetle.\n', generic: '   ');
+
+    final vehicle = buildAiPrompt(listing(), const [], texts: texts);
+    expect(vehicle, startsWith('Bu aracı 3 maddede özetle.\n\n===== İLAN =====\nBaşlık: TEMİZ AİLE ARACI'));
+    expect(vehicle, isNot(contains('bilmediğin şeyi uydurma')));
+
+    final generic = buildAiPrompt(listing(attributes: {'Oda Sayısı': '3+1'}), const [], texts: texts);
+    expect(generic, startsWith('${AiPromptTexts.defaultGeneric}\n\n===== İLAN ====='));
+  });
+
+  group('soruların saklanması', () {
+    late Directory dir;
+    late AiPromptStore store;
+    File file() => File('${dir.path}/${AiPromptStore.fileName}');
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('ilan_takip_sorular');
+      store = AiPromptStore(AppStorage(dir));
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('kayıt yokken hazır metinler gelir', () async {
+      final texts = await store.load();
+      expect(texts.vehicle, AiPromptTexts.defaultVehicle);
+      expect(texts.generic, AiPromptTexts.defaultGeneric);
+      expect(texts.vehicle, contains('ikinci el araç'));
+      expect(texts.vehicle, contains('bilmediğin şeyi uydurma'));
+    });
+
+    test('yalnızca değiştirilen metin saklanır', () async {
+      await store.save(const AiPromptTexts(vehicle: 'Kısaca yorumla.\nÇok "uzun" yazma.  '));
+      expect(jsonDecode(file().readAsStringSync()), {'vehicle': 'Kısaca yorumla.\nÇok "uzun" yazma.'});
+
+      final texts = await store.load();
+      expect(texts.vehicle, 'Kısaca yorumla.\nÇok "uzun" yazma.');
+      expect(texts.generic, AiPromptTexts.defaultGeneric);
+    });
+
+    test('hazır metne dönülünce ya da metin boşaltılınca kayıt silinir', () async {
+      await store.save(const AiPromptTexts(vehicle: 'Özel', generic: 'Özel 2'));
+      expect(file().existsSync(), isTrue);
+
+      await store.save(const AiPromptTexts(vehicle: '  ', generic: '${AiPromptTexts.defaultGeneric}\n'));
+      expect(file().existsSync(), isFalse);
+      expect((await store.load()).vehicle, AiPromptTexts.defaultVehicle);
+    });
+
+    test('bozuk kayıt hazır metne düşer', () async {
+      file().writeAsStringSync('{bozuk');
+      expect((await store.load()).vehicle, AiPromptTexts.defaultVehicle);
+      file().writeAsStringSync('{"vehicle": 5, "generic": "Özel"}');
+      final texts = await store.load();
+      expect(texts.vehicle, AiPromptTexts.defaultVehicle);
+      expect(texts.generic, 'Özel');
+    });
   });
 }
