@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/ai_prompt.dart';
+import '../core/links.dart';
 import '../core/money.dart';
 import '../data/models.dart';
 import '../data/services.dart';
 import '../parse/parsed.dart';
+import 'actions.dart';
 import 'ai_prompt_page.dart';
 import 'capture_page.dart';
 import 'change_timeline.dart';
@@ -89,6 +91,14 @@ class _ListingPageState extends State<ListingPage> {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CapturePage(initialUrl: uri)));
   }
 
+  /// Sitenin kendi fiyat tarihçesi sayfasını açar; sayfa yüklenince geçmiş
+  /// kaydedilir.
+  void _importSiteHistory(Listing listing) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => CapturePage(initialUrl: priceHistoryUri(listing.id))),
+    );
+  }
+
   Future<void> _downloadPhotos() async {
     final failed = await _services.photos.downloadPhotos(widget.listingId);
     if (!mounted) return;
@@ -105,7 +115,7 @@ class _ListingPageState extends State<ListingPage> {
   /// Kullanıcının düzenlediği sorularla birlikte gönderilecek metin.
   Future<String> _aiPrompt(_ListingData data) async {
     final texts = await Services.instance.aiPrompts.load();
-    return buildAiPrompt(data.listing, data.changes, texts: texts);
+    return buildAiPrompt(data.listing, data.changes, texts: texts, prices: data.prices);
   }
 
   Future<void> _toggleStatus(Listing listing) async {
@@ -114,24 +124,7 @@ class _ListingPageState extends State<ListingPage> {
   }
 
   Future<void> _delete(Listing listing) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('İlan silinsin mi?'),
-        content: const Text(
-          'Bu ilanın kayıtlı tüm bilgileri, fiyat geçmişi ve indirilen fotoğrafları '
-          'telefondan kalıcı olarak silinir. Bu işlem geri alınamaz.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    await _services.repo.deleteListing(listing.id);
-    await _services.storage.deleteListingFiles(listing.id);
-    if (mounted) Navigator.of(context).pop();
+    if (await confirmAndDeleteListing(context, listing) && mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -172,6 +165,8 @@ class _ListingPageState extends State<ListingPage> {
                   if (mounted) _toast('Soru metni kopyalandı; yapay zekâ uygulamasına yapıştırabilirsin.');
                 case 'questions':
                   if (context.mounted) await AiPromptPage.open(context);
+                case 'history':
+                  _importSiteHistory(listing);
                 case 'copy':
                   await Clipboard.setData(ClipboardData(text: listing.url ?? listing.id));
                   if (mounted) _toast('Link kopyalandı.');
@@ -188,6 +183,7 @@ class _ListingPageState extends State<ListingPage> {
               const PopupMenuItem(value: 'prompt', child: Text('Soru metnini kopyala')),
               const PopupMenuItem(value: 'questions', child: Text('Soruları düzenle')),
               const PopupMenuDivider(),
+              const PopupMenuItem(value: 'history', child: Text('Sitedeki fiyat geçmişini al')),
               const PopupMenuItem(value: 'copy', child: Text('Linki kopyala')),
               const PopupMenuItem(value: 'photos', child: Text('Eksik fotoğrafları indir')),
               PopupMenuItem(
@@ -208,13 +204,15 @@ class _ListingPageState extends State<ListingPage> {
           if (downloading) const LinearProgressIndicator(minHeight: 2),
           _Header(listing: listing),
           if (!listing.hasDetail) _DetailHint(onOpen: () => _refresh(listing)),
+          const _SectionTitle('Fiyat geçmişi'),
           if (data.prices.length > 1) ...[
-            const _SectionTitle('Fiyat geçmişi'),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 20, 0),
               child: PriceChart(points: data.prices, until: listing.lastSeen, currency: listing.currency),
             ),
+            _PriceList(points: data.prices, currency: listing.currency),
           ],
+          _SiteHistoryRow(listing: listing, onImport: () => _importSiteHistory(listing)),
           const _SectionTitle('Değişiklikler'),
           if (data.changes.isEmpty)
             Padding(
@@ -263,7 +261,8 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final first = listing.firstPrice;
+    final first = listing.startPrice;
+    final firstLabel = listing.siteFirstPrice != null ? 'Favoriye eklendiğindeki fiyat' : 'İlk görülen fiyat';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       child: Column(
@@ -287,13 +286,103 @@ class _Header extends StatelessWidget {
             ],
           ),
           if (first != null && listing.price != null && first != listing.price)
-            Text('İlk görülen fiyat: ${formatPrice(first, listing.currency)}', style: muted),
+            Text('$firstLabel: ${formatPrice(first, listing.currency)}', style: muted),
           const SizedBox(height: 8),
           if (listing.location != null) Text(listing.location!, style: muted),
           if (listing.category != null) Text(listing.category!, style: muted),
           Text(
             'İlk kayıt ${formatDateTime(listing.firstSeen)} · son görülme ${formatDateTime(listing.lastSeen)}',
             style: muted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Fiyatın bilinen her değeri, eskiden yeniye. Sitenin fiyat tarihçesinden
+/// gelen satırlar işaretlenir; onların yalnızca günü bilinir.
+class _PriceList extends StatelessWidget {
+  const _PriceList({required this.points, this.currency});
+
+  final List<PricePoint> points;
+  final String? currency;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(
+        children: [
+          for (var i = 0; i < points.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: formatDate(points[i].at),
+                        children: [if (points[i].fromSite) TextSpan(text: '  site', style: muted)],
+                      ),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
+                  if (i > 0) ...[
+                    Text(
+                      formatPercentChange(points[i - 1].amount, points[i].amount),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: priceChangeColor(context, points[i - 1].amount, points[i].amount),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Text(
+                    formatPrice(points[i].amount, currency),
+                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Sitenin kendi fiyat tarihçesini alma kısayolu ve son alım bilgisi.
+class _SiteHistoryRow extends StatelessWidget {
+  const _SiteHistoryRow({required this.listing, required this.onImport});
+
+  final Listing listing;
+  final VoidCallback onImport;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final at = listing.sitePricesAt;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            at == null
+                ? 'Favorilerine eklediğin ilanlarda site, eklediğin günden beri olan fiyat '
+                    'değişikliklerini tutar. Bunları buraya alabilirsin.'
+                : '"site" yazan satırlar sitenin fiyat tarihçesinden, en son ${formatDateTime(at)} alındı.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: onImport,
+              icon: const Icon(Icons.history),
+              label: Text(at == null ? 'Sitedeki fiyat geçmişini al' : 'Site geçmişini yeniden al'),
+            ),
           ),
         ],
       ),

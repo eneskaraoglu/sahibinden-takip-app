@@ -94,7 +94,7 @@ class RemovedChip extends StatelessWidget {
   }
 }
 
-/// İlk görülen fiyata göre değişim rozeti; değişim yoksa hiçbir şey göstermez.
+/// Bilinen en eski fiyata göre değişim rozeti; değişim yoksa hiçbir şey göstermez.
 class PriceDelta extends StatelessWidget {
   const PriceDelta({super.key, required this.listing, this.style});
 
@@ -103,7 +103,7 @@ class PriceDelta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final first = listing.firstPrice;
+    final first = listing.startPrice;
     final now = listing.price;
     if (first == null || now == null || first == now) return const SizedBox.shrink();
     final color = priceChangeColor(context, first, now);

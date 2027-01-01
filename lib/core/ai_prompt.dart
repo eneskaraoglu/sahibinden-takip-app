@@ -56,6 +56,7 @@ String buildAiPrompt(
   Listing listing,
   List<ChangeRecord> changes, {
   AiPromptTexts texts = const AiPromptTexts(),
+  List<PricePoint> prices = const [],
 }) {
   final intro = listing.vehicleName != null
       ? AiPromptTexts.orDefault(texts.vehicle, AiPromptTexts.defaultVehicle)
@@ -95,6 +96,17 @@ String buildAiPrompt(
       ..writeln()
       ..writeln('--- AÇIKLAMA (satıcının yazdığı metin) ---')
       ..writeln(listing.description!.trim());
+  }
+
+  // Sitenin fiyat tarihçesi alınmışsa takibe başlamadan önceki fiyatlar da bilinir.
+  if (prices.any((p) => p.fromSite)) {
+    out
+      ..writeln()
+      ..writeln('--- FİYAT GEÇMİŞİ (sitenin fiyat tarihçesi ve kendi kayıtlarım) ---');
+    for (var i = 0; i < prices.length; i++) {
+      final change = i == 0 ? '' : ' (${formatPercentChange(prices[i - 1].amount, prices[i].amount)})';
+      out.writeln('${_date.format(prices[i].at)}: ${formatPrice(prices[i].amount, listing.currency)}$change');
+    }
   }
 
   out

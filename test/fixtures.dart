@@ -195,3 +195,40 @@ String mobileDetail({
 <div class="similar"><a href="/ilan/vasita-otomobil-baska-ilan-9999999999/detay">
  <img src="https://i0.shbdn.com/photos/11/22/33/lthmb_9999999999zzz.jpg"> 500.000 TL</a></div>
 </body></html>""";
+
+const priceHistoryUrl = 'https://banaozel.sahibinden.com/ilanlarim/tarihce/1234567890?s=cd';
+
+/// Sitenin "Fiyat Tarihçesi" sayfası örnek alınarak hazırlanmış sayfa. İlk ve
+/// son satırda tarih bir etiketin altında, aradakilerde tek başınadır.
+/// [rows] boşsa ilan favorilerde değildir: tablo hiç çizilmez.
+String priceHistoryHtml(List<(String date, String price)> rows) {
+  String row(int i) {
+    final (date, price) = rows[i];
+    final label = i == 0
+        ? '<span>Favoriye Eklendiğindeki Fiyat</span><p class="inner-date">$date</p>'
+        : i == rows.length - 1
+            ? '<span>Son Güncelleme</span><p class="inner-date">$date</p>'
+            : '<span>$date</span>';
+    return '<tr><td>$label</td><td class="price-col"><div class="price-col-wrapper">'
+        '<span class="price"> $price</span><efes-icon><i class="icon"></i></efes-icon></div></td></tr>';
+  }
+
+  final table = rows.isEmpty
+      ? ''
+      : '<table class="history-table"><thead><tr><th>Tarih</th><th>Fiyat</th></tr></thead>'
+          '<tbody>${[for (var i = 0; i < rows.length; i++) row(i)].join()}</tbody></table>';
+  final first = rows.isEmpty ? '01 Ocak 1970' : rows.first.$1;
+  return """
+<html lang="tr"><head><title>Fiyat Tarihçesi</title></head><body>
+<main><efes-my-favorite-price-history><div class="price-history-wrapper"><efes-price-history-summary>
+<div class="price-history-top-section">
+ <ul class="price-history-summary">
+  <li class="price-history-summary-item"><p class="history-header">$first Fiyatı</p><p class="history-body"> 1.750.000 TL </p></li>
+  <li class="price-history-summary-item last-price"><p class="history-header">Şu Anki Fiyatı</p><p class="history-body"> 1.720.000 TL </p></li>
+ </ul>
+</div>
+$table
+</efes-price-history-summary></div></efes-my-favorite-price-history></main>
+<footer><a href="/ilan/vasita-otomobil-baska-bir-ilan-1999999999/detay">Başka ilan 500.000 TL</a></footer>
+</body></html>""";
+}

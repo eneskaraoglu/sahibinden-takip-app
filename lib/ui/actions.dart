@@ -1,0 +1,150 @@
+import 'package:flutter/material.dart';
+
+import '../data/models.dart';
+import '../data/services.dart';
+import 'capture_page.dart';
+
+/// Onay alıp ilanı tüm kayıtları ve dosyalarıyla siler. Silindiyse true döner.
+Future<bool> confirmAndDeleteListing(BuildContext context, Listing listing) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('İlan silinsin mi?'),
+      content: const Text(
+        'Bu ilanın kayıtlı tüm bilgileri, fiyat geçmişi ve indirilen fotoğrafları '
+        'telefondan kalıcı olarak silinir. Bu işlem geri alınamaz.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  final services = Services.instance;
+  await services.repo.deleteListing(listing.id);
+  await services.storage.deleteListingFiles(listing.id);
+  return true;
+}
+
+/// Onay alıp arama kaydını siler. Silindiyse true döner.
+Future<bool> confirmAndDeleteSearch(BuildContext context, SavedSearch search) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Arama silinsin mi?'),
+      content: const Text('Yalnızca arama kaydı silinir. Bu aramadan kaydedilen ilanlar takipte kalır.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  await Services.instance.repo.deleteSearch(search.id);
+  return true;
+}
+
+/// Sağa kaydırınca görünen "Sil" zemini.
+class DeleteSwipeBackground extends StatelessWidget {
+  const DeleteSwipeBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Row(
+          children: [
+            Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+            const SizedBox(width: 8),
+            Text('Sil', style: TextStyle(color: scheme.onErrorContainer, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _BulkScope { missing, all }
+
+/// [listings] içindeki yayındaki ilanları sırayla açıp güncellemeyi başlatır.
+/// Önce neyin yapılacağını anlatıp onay ister.
+Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async {
+  final open = [
+    for (final l in listings)
+      if (!l.isRemoved && l.url != null && Uri.tryParse(l.url!) != null) l,
+  ];
+  final missing = [for (final l in open) if (!l.hasDetail) l];
+  if (open.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Güncellenecek yayında ilan yok.')),
+    );
+    return;
+  }
+  var scope = missing.isEmpty ? _BulkScope.all : _BulkScope.missing;
+  final chosen = await showDialog<List<Listing>>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) {
+        final selected = scope == _BulkScope.missing ? missing : open;
+        final minutes = (selected.length * 12 / 60).ceil();
+        return AlertDialog(
+          title: const Text('İlanları topluca güncelle'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (missing.isNotEmpty && missing.length < open.length)
+                  RadioGroup<_BulkScope>(
+                    groupValue: scope,
+                    onChanged: (value) => setDialogState(() => scope = value ?? scope),
+                    child: Column(
+                      children: [
+                        RadioListTile<_BulkScope>(
+                          contentPadding: EdgeInsets.zero,
+                          value: _BulkScope.missing,
+                          title: Text('Yalnızca bilgisi eksik olanlar (${missing.length})'),
+                          subtitle: const Text('Arama listesinden gelen, sayfası hiç açılmamış ilanlar'),
+                        ),
+                        RadioListTile<_BulkScope>(
+                          contentPadding: EdgeInsets.zero,
+                          value: _BulkScope.all,
+                          title: Text('Yayındaki tüm ilanlar (${open.length})'),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text('${selected.length} ilan güncellenecek.'),
+                const SizedBox(height: 12),
+                Text(
+                  'İlanlar uygulama içi tarayıcıda sırayla açılıp kaydedilir; favorilerindeki ilanların '
+                  'sitedeki fiyat geçmişi de alınır. Yaklaşık $minutes dakika sürer, bu sırada ekran açık kalmalı.\n\n'
+                  'Site giriş ya da doğrulama isterse güncelleme bekler; sen tamamlayınca kaldığı yerden sürer. '
+                  'Çok sayıda sayfayı art arda açmak sitenin doğrulama istemesine yol açabilir.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Vazgeç')),
+            FilledButton(onPressed: () => Navigator.pop(context, selected), child: const Text('Başlat')),
+          ],
+        );
+      },
+    ),
+  );
+  if (chosen == null || chosen.isEmpty || !context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => CapturePage.bulk([
+        for (final l in chosen) BulkItem(listingId: l.id, uri: Uri.parse(l.url!), title: l.displayTitle),
+      ]),
+    ),
+  );
+}

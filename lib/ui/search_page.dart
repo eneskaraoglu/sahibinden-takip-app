@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/models.dart';
 import '../data/services.dart';
+import 'actions.dart';
 import 'capture_page.dart';
 import 'listing_list.dart';
 import 'widgets.dart';
@@ -68,20 +69,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _delete(SavedSearch search) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Arama silinsin mi?'),
-        content: const Text('Yalnızca arama kaydı silinir. Bu aramadan kaydedilen ilanlar takipte kalır.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    await _services.repo.deleteSearch(search.id);
-    if (mounted) Navigator.of(context).pop();
+    if (await confirmAndDeleteSearch(context, search) && mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _bulkUpdate() async {
+    final listings = await _services.repo.listListings(searchId: widget.searchId);
+    if (mounted) await startBulkUpdate(context, listings);
   }
 
   @override
@@ -98,8 +91,13 @@ class _SearchPageState extends State<SearchPage> {
               onPressed: () => _refresh(search),
             ),
             PopupMenuButton<String>(
-              onSelected: (value) => value == 'rename' ? _rename(search) : _delete(search),
+              onSelected: (value) => switch (value) {
+                'bulk' => _bulkUpdate(),
+                'rename' => _rename(search),
+                _ => _delete(search),
+              },
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'bulk', child: Text('İlanları topluca güncelle')),
                 PopupMenuItem(value: 'rename', child: Text('Yeniden adlandır')),
                 PopupMenuItem(value: 'delete', child: Text('Aramayı sil')),
               ],

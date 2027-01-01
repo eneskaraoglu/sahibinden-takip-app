@@ -14,8 +14,12 @@ yayından kalksa bile son hali ve fotoğrafları telefonda kalır.
 4. İlan daha önce kaydedildiyse yeni hali öncekiyle karşılaştırılır, farklar
    ilanın zaman çizelgesine yazılır.
 
-Uygulama arka planda kendi kendine sayfa açmaz ve siteyi taramaz: geçmiş,
-ilanın paylaşıldığı ya da "Güncelle"ye basıldığı anlardan oluşur.
+Uygulama arka planda, görünmeyen bir yerde sayfa açmaz ve siteyi taramaz:
+geçmiş, ilanın paylaşıldığı ya da güncellendiği anlardan oluşur. "İlanları
+topluca güncelle" kullanıcının başlattığı, ekranda izlenen bir işlemdir:
+takipteki ilanlar aralarında beklenerek sırayla açılır, site giriş ya da
+doğrulama isterse durup kullanıcıyı bekler. Favorilerdeki ilanlarda sitenin
+kendi fiyat tarihçesi de alınır.
 
 ## Neyi karşılaştırır
 

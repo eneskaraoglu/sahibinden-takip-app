@@ -44,6 +44,25 @@ String? listingIdFromUri(Uri uri) {
   return null;
 }
 
+final _priceHistoryPathRe = RegExp(r'^/ilanlarim/tarihce/(\d{8,12})/?$');
+
+/// Sitenin kendi "fiyat tarihçesi" sayfasının adresinden ilan numarasını
+/// çıkarır. Sayfa, ilan sayfasında fiyatın yanındaki simgeyle açılır.
+String? priceHistoryListingIdFromUri(Uri uri) {
+  if (!isSupportedHost(uri.host) || isShortLinkHost(uri.host)) return null;
+  final m = _priceHistoryPathRe.firstMatch(uri.path);
+  if (m != null) return m.group(1);
+  if (uri.path == '/fiyat-bilgileri') {
+    final id = uri.queryParameters['classifiedId'];
+    if (id != null && RegExp(r'^\d{8,12}$').hasMatch(id)) return id;
+  }
+  return null;
+}
+
+/// Giriş yapmış kullanıcı için fiyat tarihçesi sayfasının adresi.
+Uri priceHistoryUri(String listingId) =>
+    Uri.parse('https://banaozel.sahibinden.com/ilanlarim/tarihce/$listingId?s=cd');
+
 LinkKind kindOfUri(Uri uri) {
   if (isShortLinkHost(uri.host)) return LinkKind.unknown;
   if (listingIdFromUri(uri) != null) return LinkKind.listing;

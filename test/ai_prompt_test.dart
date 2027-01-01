@@ -119,6 +119,27 @@ void main() {
     expect(generic, startsWith('${AiPromptTexts.defaultGeneric}\n\n===== İLAN ====='));
   });
 
+  test('sitenin fiyat tarihçesi alınmışsa fiyat geçmişi ayrı bölümde yazılır', () {
+    final prices = [
+      PricePoint(DateTime(2026, 12, 20), 900000, fromSite: true),
+      PricePoint(DateTime(2026, 12, 25), 865000, fromSite: true),
+      PricePoint(DateTime(2027, 1, 3, 10), 815000),
+    ];
+    final prompt = buildAiPrompt(listing(), const [], prices: prices);
+    expect(
+      prompt,
+      contains('--- FİYAT GEÇMİŞİ (sitenin fiyat tarihçesi ve kendi kayıtlarım) ---\n'
+          '20 Aralık 2026: 900.000 TL\n'
+          '25 Aralık 2026: 865.000 TL (-%3,9)\n'
+          '3 Ocak 2027: 815.000 TL (-%5,8)\n'),
+    );
+    expect(prompt.indexOf('--- FİYAT GEÇMİŞİ'), lessThan(prompt.indexOf('--- TAKİP GEÇMİŞİ')));
+
+    // Yalnızca kendi kayıtlarımız varsa bölüm eklenmez: takip geçmişi zaten anlatır.
+    final own = buildAiPrompt(listing(), const [], prices: [PricePoint(DateTime(2027, 1, 3), 815000)]);
+    expect(own, isNot(contains('--- FİYAT GEÇMİŞİ')));
+  });
+
   group('soruların saklanması', () {
     late Directory dir;
     late AiPromptStore store;

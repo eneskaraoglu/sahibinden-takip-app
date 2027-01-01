@@ -219,4 +219,93 @@ void main() {
       expect(parsePage(html, detailUrl).kind, PageKind.unknown);
     });
   });
+
+  test('ilanın favorilerde olup olmadığını okur', () {
+    bool? favorite(String button) =>
+        parsePage(mobileDetailHtml.replaceFirst('</body>', '$button</body>'), detailUrl).detail!.isFavorite;
+
+    // Sayfanın ilk hali: durum düğmenin üzerinde yazılıdır.
+    expect(favorite('<a class="favorite icon" ng-init="isFavorited=true;ifs=false;classifiedId=1"></a>'), isTrue);
+    expect(favorite('<a class="favorite icon" ng-init="isFavorited=false;ifs=false;classifiedId=1"></a>'), isFalse);
+    // Sayfa açıkken favoriye eklendiyse sınıf değişir.
+    expect(favorite('<a class="favorite icon favorited" ng-init="isFavorited=false;ifs=false"></a>'), isTrue);
+    expect(favorite(''), isNull);
+    expect(favorite('<a class="favorite icon"></a>'), isNull);
+  });
+
+  group('sitenin fiyat tarihçesi', () {
+    test('adresinden ilan numarası okunur', () {
+      String? id(String url) => priceHistoryListingIdFromUri(Uri.parse(url));
+      expect(id(priceHistoryUrl), '1234567890');
+      expect(id('https://www.sahibinden.com/fiyat-bilgileri?classifiedId=1234567890'), '1234567890');
+      expect(id('https://banaozel.sahibinden.com/ilanlarim/tarihce/abc'), isNull);
+      expect(id('https://banaozel.sahibinden.com/ilanlarim/favori-ilanlar'), isNull);
+      expect(id('https://ornek.com/ilanlarim/tarihce/1234567890'), isNull);
+      expect(id(detailUrl), isNull);
+      expect(priceHistoryListingIdFromUri(priceHistoryUri('1234567890')), '1234567890');
+    });
+
+    test('tarihleri okur', () {
+      expect(parseSiteDate('31 Aralık 2026'), DateTime(2026, 12, 31));
+      expect(parseSiteDate(' 01 Ocak 2027 '), DateTime(2027, 1, 1));
+      expect(parseSiteDate('5 Şubat 2027'), DateTime(2027, 2, 5));
+      expect(parseSiteDate('12 August 2026'), DateTime(2026, 8, 12));
+      expect(parseSiteDate('01 Ocak 1970'), isNull);
+      expect(parseSiteDate('31 Şubat 2027'), isNull);
+      expect(parseSiteDate('Son Güncelleme'), isNull);
+      expect(parseSiteDate(null), isNull);
+    });
+
+    test('satırları eskiden yeniye okur', () {
+      final page = parsePage(
+        priceHistoryHtml([
+          ('31 Aralık 2026', '1.750.000 TL'),
+          ('31 Aralık 2026', '1.740.000 TL'),
+          ('31 Aralık 2026', '1.725.000 TL'),
+          ('01 Ocak 2027', '1.720.000 TL'),
+        ]),
+        priceHistoryUrl,
+      );
+      expect(page.kind, PageKind.priceHistory);
+      expect(page.items, isEmpty);
+      final history = page.history!;
+      expect(history.listingId, '1234567890');
+      expect([for (final p in history.points) (p.day, p.price, p.currency)], [
+        (DateTime(2026, 12, 31), 1750000, 'TL'),
+        (DateTime(2026, 12, 31), 1740000, 'TL'),
+        (DateTime(2026, 12, 31), 1725000, 'TL'),
+        (DateTime(2027, 1, 1), 1720000, 'TL'),
+      ]);
+    });
+
+    test('tek satırlık geçmişi okur', () {
+      final page = parsePage(priceHistoryHtml([('31 Aralık 2026', '1.570.000 TL')]), priceHistoryUrl);
+      expect(page.history!.points.single.price, 1570000);
+    });
+
+    test('favorilerde olmayan ilanda geçmiş boştur', () {
+      final page = parsePage(priceHistoryHtml(const []), priceHistoryUrl);
+      expect(page.kind, PageKind.priceHistory);
+      expect(page.history!.points, isEmpty);
+    });
+
+    test('okunamayan satır varsa hiçbir şey kaydedilmez', () {
+      for (final rows in [
+        [('31 Aralık 2026', '1.750.000 TL'), ('dün', '1.740.000 TL'), ('01 Ocak 2027', '1.720.000 TL')],
+        [('31 Aralık 2026', '1.750.000 TL'), ('01 Ocak 2027', 'fiyat yok')],
+        [('01 Ocak 2027', '1.750.000 TL'), ('31 Aralık 2026', '1.720.000 TL')],
+      ]) {
+        final page = parsePage(priceHistoryHtml(rows), priceHistoryUrl);
+        expect(page.kind, PageKind.unknown);
+        expect(page.history, isNull);
+        expect(page.listingId, '1234567890');
+      }
+    });
+
+    test('sayfa açılmadıysa (giriş sayfası) arama listesi sanılmaz', () {
+      final page = parsePage(searchHtml, priceHistoryUrl);
+      expect(page.kind, PageKind.unknown);
+      expect(page.items, isEmpty);
+    });
+  });
 }

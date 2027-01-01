@@ -39,6 +39,18 @@ ParsedPage parsePage(String html, String url) {
     e.remove();
   }
 
+  final historyListingId = uri == null ? null : priceHistoryListingIdFromUri(uri);
+  if (historyListingId != null) {
+    final history = _parsePriceHistory(doc, historyListingId);
+    return ParsedPage(
+      kind: history == null ? PageKind.unknown : PageKind.priceHistory,
+      url: url,
+      pageTitle: pageTitle,
+      listingId: historyListingId,
+      history: history,
+    );
+  }
+
   final urlListingId = uri == null ? null : listingIdFromUri(uri);
   final hasStrongMarkers = doc.querySelector('#classifiedId') != null ||
       doc.querySelector('.classifiedPriceValue') != null ||
@@ -66,6 +78,51 @@ ParsedPage parsePage(String html, String url) {
     return ParsedPage(kind: PageKind.search, url: url, pageTitle: pageTitle, items: items);
   }
   return ParsedPage(kind: PageKind.unknown, url: url, pageTitle: pageTitle);
+}
+
+// ------------------------------------------------------------ fiyat tarihçesi
+
+/// Sitenin "Fiyat Tarihçesi" sayfası. Sayfa tanınmazsa ya da bir satırı
+/// okunamazsa null döner: eksik bir geçmiş kaydetmektense hiç kaydetmemek iyidir.
+ParsedPriceHistory? _parsePriceHistory(Document doc, String listingId) {
+  final container = doc.querySelector(
+    'efes-my-favorite-price-history, .price-history-wrapper, .price-history-summary',
+  );
+  if (container == null) return null;
+  final points = <SitePricePoint>[];
+  for (final row in doc.querySelectorAll('table.history-table tbody tr')) {
+    final cells = row.querySelectorAll('td');
+    if (cells.length < 2) return null;
+    // İlk ve son satırda tarih bir etiketin ("Favoriye Eklendiğindeki Fiyat") altındadır.
+    final day = parseSiteDate(row.querySelector('.inner-date')?.text ?? cells.first.text);
+    final money = parseMoney(row.querySelector('.price')?.text ?? cells.last.text);
+    if (day == null || money == null) return null;
+    if (points.isNotEmpty && day.isBefore(points.last.day)) return null;
+    points.add(SitePricePoint(day, money.amount, money.currency));
+  }
+  return ParsedPriceHistory(listingId, points);
+}
+
+const _months = {
+  'ocak': 1, 'şubat': 2, 'subat': 2, 'mart': 3, 'nisan': 4, 'mayıs': 5, 'mayis': 5, 'haziran': 6,
+  'temmuz': 7, 'ağustos': 8, 'agustos': 8, 'eylül': 9, 'eylul': 9, 'ekim': 10, 'kasım': 11,
+  'kasim': 11, 'aralık': 12, 'aralik': 12, //
+  'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6, 'july': 7,
+  'august': 8, 'september': 9, 'october': 10, 'november': 11, 'december': 12,
+};
+final _siteDateRe = RegExp(r'(\d{1,2})\s+([^\s\d.,]+)\s+(\d{4})');
+
+/// "31 Aralık 2026" biçimindeki tarihi okur; okuyamazsa null döner.
+DateTime? parseSiteDate(String? text) {
+  if (text == null) return null;
+  final m = _siteDateRe.firstMatch(text);
+  if (m == null) return null;
+  final day = int.parse(m.group(1)!);
+  final month = _months[m.group(2)!.toLowerCase()];
+  final year = int.parse(m.group(3)!);
+  if (month == null || year < 2000) return null;
+  final date = DateTime(year, month, day);
+  return date.month == month && date.day == day ? date : null;
 }
 
 // ---------------------------------------------------------------- ilan sayfası
@@ -134,9 +191,22 @@ ParsedListing? _parseDetail(
     category: category,
     description: (description == null || description.isEmpty) ? null : description,
     thumbUrl: photos.isEmpty ? null : photos.first.mediumUrl,
+    isFavorite: _isFavorite(doc),
     attributes: attributes,
     photos: photos,
   );
+}
+
+final _favoriteInitRe = RegExp(r'isFavorited\s*=\s*(true|false)');
+
+/// Favori düğmesinin durumu: sayfa ilk durumunu düğmenin üzerinde taşır,
+/// sonradan değişirse "favorited" sınıfı eklenir.
+bool? _isFavorite(Document doc) {
+  final button = doc.querySelector('a.favorite[ng-init], a.favorite.icon');
+  if (button == null) return null;
+  if (button.classes.contains('favorited')) return true;
+  final m = _favoriteInitRe.firstMatch(button.attributes['ng-init'] ?? '');
+  return m == null ? null : m.group(1) == 'true';
 }
 
 String? _detailId(Document doc, Uri? uri) {

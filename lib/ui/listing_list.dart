@@ -4,6 +4,7 @@ import '../core/money.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../data/services.dart';
+import 'actions.dart';
 import 'listing_page.dart';
 import 'widgets.dart';
 
@@ -160,7 +161,18 @@ class _ListingListState extends State<ListingList> {
                   padding: EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom),
                   itemCount: items.length,
                   separatorBuilder: (_, _) => const Divider(height: 1, indent: 112),
-                  itemBuilder: (context, i) => ListingTile(listing: items[i]),
+                  itemBuilder: (context, i) {
+                    final listing = items[i];
+                    // Sağa kaydırınca silme: bırakınca onay sorulur.
+                    return Dismissible(
+                      key: ValueKey(listing.id),
+                      direction: DismissDirection.startToEnd,
+                      background: const DeleteSwipeBackground(),
+                      confirmDismiss: (_) => confirmAndDeleteListing(context, listing),
+                      onDismissed: (_) => setState(() => _items?.removeWhere((l) => l.id == listing.id)),
+                      child: ListingTile(listing: listing),
+                    );
+                  },
                 ),
         ),
       ],

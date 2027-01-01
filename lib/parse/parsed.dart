@@ -1,7 +1,7 @@
 /// Ayrıştırıcının ürettiği, veritabanından bağımsız veri sınıfları.
 library;
 
-enum PageKind { detail, search, removed, unknown }
+enum PageKind { detail, search, removed, priceHistory, unknown }
 
 /// İlan sayfası okuyucusunun sürümü. Okuyucu yeni bir bölümü okumaya
 /// başladığında artar; böylece eski sürümle kaydedilmiş bir ilanda o bölümün
@@ -59,6 +59,7 @@ class ParsedListing {
     this.category,
     this.description,
     this.thumbUrl,
+    this.isFavorite,
     Map<String, String>? attributes,
     List<PhotoRef>? photos,
   })  : attributes = attributes ?? <String, String>{},
@@ -83,8 +84,33 @@ class ParsedListing {
   String? category;
   String? description;
   String? thumbUrl;
+
+  /// İlan, sayfayı açan kullanıcının favorilerinde mi? Sayfadan anlaşılamazsa
+  /// null. Site fiyat tarihçesini yalnızca favorilerdeki ilanlar için tutar.
+  bool? isFavorite;
   final Map<String, String> attributes;
   final List<PhotoRef> photos;
+}
+
+/// Sitenin kendi fiyat tarihçesindeki bir satır. Site yalnızca günü verir.
+class SitePricePoint {
+  const SitePricePoint(this.day, this.price, this.currency);
+
+  /// Yerel saatle o günün başlangıcı.
+  final DateTime day;
+  final int price;
+  final String currency;
+}
+
+/// Sitenin "Fiyat Tarihçesi" sayfasından okunan geçmiş. Site bu geçmişi
+/// yalnızca favorilere eklenen ilanlar için, eklendiği günden başlayarak tutar.
+class ParsedPriceHistory {
+  const ParsedPriceHistory(this.listingId, this.points);
+
+  final String listingId;
+
+  /// Eskiden yeniye. Boşsa site bu ilan için geçmiş tutmuyor.
+  final List<SitePricePoint> points;
 }
 
 class ParsedPage {
@@ -94,6 +120,7 @@ class ParsedPage {
     this.pageTitle,
     this.detail,
     this.listingId,
+    this.history,
     List<ParsedListing>? items,
   }) : items = items ?? <ParsedListing>[];
 
@@ -106,6 +133,9 @@ class ParsedPage {
 
   /// [PageKind.removed] için adresten okunan ilan numarası.
   final String? listingId;
+
+  /// [PageKind.priceHistory] için sitenin fiyat tarihçesi.
+  final ParsedPriceHistory? history;
 
   /// [PageKind.search] için listedeki ilanlar.
   final List<ParsedListing> items;

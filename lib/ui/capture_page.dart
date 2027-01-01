@@ -16,24 +16,50 @@ import '../data/services.dart';
 import '../parse/page_parser.dart';
 import '../parse/parsed.dart';
 import 'listing_page.dart';
+import 'widgets.dart';
 
 enum _Status { loading, reading, saved, removed, notFound, error }
 
 ParsedPage _parseInBackground((String html, String url) input) => parsePage(input.$1, input.$2);
+
+/// Toplu güncellemede açılacak bir ilan.
+class BulkItem {
+  const BulkItem({required this.listingId, required this.uri, required this.title});
+
+  final String listingId;
+  final Uri uri;
+  final String title;
+}
+
+/// Toplu güncellemede iki sayfa arasındaki bekleme.
+const _bulkPause = Duration(seconds: 3);
 
 /// Sayfayı uygulama içi tarayıcıda açar ve gösterilen sayfadaki ilanı (ya da
 /// arama listesindeki ilanları) kaydeder.
 ///
 /// Tarayıcı sıradan bir tarayıcıdır: sayfayı kullanıcı görür, giriş ya da
 /// doğrulama istenirse kullanıcı tamamlar. Uygulama yalnızca yüklenmiş
-/// sayfanın HTML'ini okur; arka planda kendi kendine sayfa açmaz.
+/// sayfanın HTML'ini okur; arka planda, görünmeyen bir yerde sayfa açmaz.
+///
+/// İki durumda sayfayı kendisi değiştirir, ikisi de ekranda görünür:
+/// favorilerdeki bir ilan kaydedilince sitenin fiyat tarihçesi sayfasına
+/// geçer; toplu güncellemede ([CapturePage.bulk]) kullanıcının başlattığı
+/// listedeki ilanları aralarında bekleyerek sırayla açar. Site giriş ya da
+/// doğrulama isterse ikisi de durup kullanıcıyı bekler.
 class CapturePage extends StatefulWidget {
-  const CapturePage({super.key, required this.initialUrl, this.searchId});
+  const CapturePage({super.key, required this.initialUrl, this.searchId}) : queue = null;
+
+  CapturePage.bulk(List<BulkItem> this.queue, {super.key})
+      : initialUrl = queue.first.uri,
+        searchId = null;
 
   final Uri initialUrl;
 
   /// Kayıtlı bir arama güncelleniyorsa o aramanın kimliği.
   final int? searchId;
+
+  /// Toplu güncellemede sırayla açılacak ilanlar.
+  final List<BulkItem>? queue;
 
   @override
   State<CapturePage> createState() => _CapturePageState();
@@ -60,6 +86,32 @@ class _CapturePageState extends State<CapturePage> {
   String? _lastHtml;
   String? _lastUrl;
 
+  // Otomatik fiyat geçmişi adımı.
+  /// Bu oturumda fiyat geçmişi sayfası kendiliğinden açılmış ilanlar.
+  final _historyTried = <String>{};
+
+  /// Fiyat geçmişi sayfası şu an kendiliğinden açılmış olan ilan.
+  String? _historyStepFor;
+  Timer? _stepTimer;
+
+  // Toplu güncelleme.
+  bool get _isBulk => widget.queue != null;
+  int _queueIndex = 0;
+  int? _advancedFrom;
+  bool _bulkWaiting = false;
+  bool _bulkDone = false;
+  int _bulkSaved = 0;
+  int _bulkPriceChanges = 0;
+  int _bulkRemoved = 0;
+  int _bulkHistories = 0;
+  int _bulkSkipped = 0;
+
+  @override
+  void dispose() {
+    _stepTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -78,7 +130,10 @@ class _CapturePageState extends State<CapturePage> {
           },
           onPageStarted: (_) {
             _captureSeq++;
-            _setStatus(_Status.loading, 'Sayfa yükleniyor…');
+            _setStatus(
+              _Status.loading,
+              _historyStepFor != null ? 'Sitedeki fiyat geçmişi açılıyor…' : 'Sayfa yükleniyor…',
+            );
           },
           onProgress: (value) {
             if (mounted) setState(() => _progress = value);
@@ -140,23 +195,100 @@ class _CapturePageState extends State<CapturePage> {
     final seq = ++_captureSeq;
     const delays = [700, 1500, 2500];
     ParsedPage? last;
-    for (final delay in delays) {
-      await Future<void>.delayed(Duration(milliseconds: delay));
+    for (var i = 0; i < delays.length; i++) {
+      await Future<void>.delayed(Duration(milliseconds: delays[i]));
       if (!mounted || seq != _captureSeq) return;
-      final page = await _capture(seq);
+      final page = await _capture(seq, lastAttempt: i == delays.length - 1);
       if (page == null) return;
       last = page;
-      if (page.kind != PageKind.unknown) return;
+      if (page.kind != PageKind.unknown && !_emptyHistory(page)) break;
     }
-    if (mounted && seq == _captureSeq && last != null) _showNotFound(last);
+    if (!mounted || seq != _captureSeq || last == null) return;
+    if (last.kind == PageKind.unknown) _showNotFound(last);
+    _afterCapture(last);
   }
+
+  // ------------------------------------------------------------ sıradaki adım
+
+  /// Bir sayfanın okunması bittiğinde sıradaki adımı belirler: favorilerdeki
+  /// ilan için fiyat geçmişi sayfası, toplu güncellemede sıradaki ilan.
+  void _afterCapture(ParsedPage page) {
+    final historyFor = _historyStepFor;
+    if (historyFor != null) {
+      final uri = Uri.tryParse(page.url);
+      final onHistoryPage = uri != null && priceHistoryListingIdFromUri(uri) == historyFor;
+      // Başka bir sayfadaysak (giriş, doğrulama) kullanıcı bekleniyor demektir.
+      if (!onHistoryPage) {
+        if (_isBulk && page.kind == PageKind.unknown) setState(() => _bulkWaiting = true);
+        return;
+      }
+      _historyStepFor = null;
+      if (_isBulk) _advance();
+      return;
+    }
+
+    if (page.kind == PageKind.detail && page.detail!.isFavorite == true && _historyTried.add(page.detail!.id)) {
+      final id = page.detail!.id;
+      _historyStepFor = id;
+      _stepTimer?.cancel();
+      _stepTimer = Timer(const Duration(milliseconds: 1500), () {
+        if (mounted && _historyStepFor == id) _web.loadRequest(priceHistoryUri(id));
+      });
+      return;
+    }
+
+    if (!_isBulk) return;
+    if (page.kind == PageKind.unknown) {
+      // Giriş ya da doğrulama: kullanıcı tamamlayınca sayfa yeniden okunur.
+      setState(() => _bulkWaiting = true);
+    } else {
+      _advance();
+    }
+  }
+
+  /// Toplu güncellemede kısa bir bekleyişten sonra sıradaki ilanı açar.
+  void _advance({bool skipped = false}) {
+    final queue = widget.queue!;
+    if (_bulkDone || _advancedFrom == _queueIndex) return;
+    _advancedFrom = _queueIndex;
+    _historyStepFor = null;
+    _stepTimer?.cancel();
+    if (skipped) _bulkSkipped++;
+    if (_queueIndex + 1 >= queue.length) {
+      _captureSeq++;
+      setState(() {
+        _bulkDone = true;
+        _bulkWaiting = false;
+      });
+      _setStatus(_Status.saved, _bulkSummary());
+      return;
+    }
+    setState(() => _bulkWaiting = false);
+    _stepTimer = Timer(skipped ? Duration.zero : _bulkPause, () {
+      if (!mounted) return;
+      setState(() => _queueIndex++);
+      _web.loadRequest(queue[_queueIndex].uri);
+    });
+  }
+
+  String _bulkSummary() => [
+        'Toplu güncelleme bitti · $_bulkSaved ilan kaydedildi',
+        if (_bulkPriceChanges > 0) '$_bulkPriceChanges fiyat değişimi',
+        if (_bulkHistories > 0) '$_bulkHistories ilanın site fiyat geçmişi alındı',
+        if (_bulkRemoved > 0) '$_bulkRemoved ilan yayından kalkmış',
+        if (_bulkSkipped > 0) '$_bulkSkipped ilan okunamadı',
+      ].join(' · ');
+
+  /// Fiyat tarihçesi sayfasında tablo geç dolabilir: boş görünen geçmiş
+  /// son denemeye kadar "yok" sayılmaz.
+  bool _emptyHistory(ParsedPage page) => page.kind == PageKind.priceHistory && page.history!.points.isEmpty;
 
   Future<void> _manualCapture() async {
     final seq = ++_captureSeq;
     final page = await _capture(seq);
-    if (page != null && page.kind == PageKind.unknown && mounted && seq == _captureSeq) {
-      _showNotFound(page);
-    }
+    if (page == null || !mounted || seq != _captureSeq) return;
+    if (page.kind == PageKind.unknown) _showNotFound(page);
+    _afterCapture(page);
   }
 
   void _showNotFound(ParsedPage page) {
@@ -184,7 +316,7 @@ class _CapturePageState extends State<CapturePage> {
 
   /// Sayfayı okur, ayrıştırır ve tanınırsa kaydeder. Bu sırada yeni bir okuma
   /// başladıysa (seq eskidiyse) null döner.
-  Future<ParsedPage?> _capture(int seq) async {
+  Future<ParsedPage?> _capture(int seq, {bool lastAttempt = true}) async {
     try {
       _setStatus(_Status.reading, 'Sayfa okunuyor…');
       final raw = await _readHtml();
@@ -204,9 +336,18 @@ class _CapturePageState extends State<CapturePage> {
         case PageKind.detail:
           await _saveDetail(page.detail!, raw.html);
         case PageKind.search:
-          await _saveSearch(page);
+          // Toplu güncellemede liste beklenmez: ilan sayfası yerine liste
+          // açıldıysa (ilan kalkmış olabilir) listedekiler takibe alınmaz.
+          if (_isBulk) {
+            _bulkSkipped++;
+            _setStatus(_Status.notFound, 'İlan sayfası yerine bir liste açıldı; ilan kaydedilmedi.');
+          } else {
+            await _saveSearch(page);
+          }
         case PageKind.removed:
           await _saveRemoved(page.listingId!);
+        case PageKind.priceHistory:
+          if (lastAttempt || !_emptyHistory(page)) await _saveSiteHistory(page.history!);
         case PageKind.unknown:
           break;
       }
@@ -229,6 +370,10 @@ class _CapturePageState extends State<CapturePage> {
       await _services.storage.file(rawPath).delete();
     }
     unawaited(_services.photos.downloadPhotos(listing.id));
+    if (_isBulk && _sessionMessages['ilan:${listing.id}'] == null) {
+      _bulkSaved++;
+      if (result.priceChanged) _bulkPriceChanges++;
+    }
 
     final String message;
     if (result.isNew) {
@@ -289,11 +434,67 @@ class _CapturePageState extends State<CapturePage> {
       return;
     }
     await _services.repo.markRemoved(listingId);
+    if (_isBulk) _bulkRemoved++;
     _setStatus(
       _Status.removed,
       'İlan yayından kalkmış. Kaldırıldı olarak işaretlendi; kayıtlı bilgiler duruyor.',
       listingId: listingId,
     );
+  }
+
+  Future<void> _saveSiteHistory(ParsedPriceHistory history) async {
+    final id = history.listingId;
+    if (await _services.repo.getListing(id) == null) {
+      _setStatus(
+        _Status.notFound,
+        'Bu ilan takipte değil. Önce ilanın sayfasını açıp takibe al, sonra fiyat geçmişini alabilirsin.',
+      );
+      return;
+    }
+    // İlan kaydedildikten sonra kendiliğinden açılan adımda sonuç, ilanın
+    // kayıt mesajına eklenir.
+    final automatic = _historyStepFor == id;
+    final listingMessage = _sessionMessages['ilan:$id'] ?? 'Kaydedildi';
+    if (history.points.isEmpty) {
+      if (automatic) {
+        _setStatus(_Status.saved, listingMessage, listingId: id);
+      } else {
+        _setStatus(
+          _Status.notFound,
+          'Sitede bu ilan için fiyat geçmişi yok. Site, geçmişi yalnızca favorilerine eklediğin '
+          'ilanlar için ve eklediğin günden başlayarak tutuyor.',
+          listingId: id,
+        );
+      }
+      return;
+    }
+    final result = (await _services.repo.importSitePrices(id, history.points))!;
+    if (automatic) {
+      final news = result.changed || result.priceChange != null;
+      if (_isBulk && news) _bulkHistories++;
+      if (_isBulk && result.priceChange != null) _bulkPriceChanges++;
+      final message = [
+        listingMessage,
+        if (news) 'sitedeki fiyat geçmişi alındı (${result.count} kayıt)',
+        if (result.priceChange != null) _describeChanges([result.priceChange!]),
+      ].join(' · ');
+      _sessionMessages['ilan:$id'] = message;
+      _setStatus(_Status.saved, message, listingId: id);
+      return;
+    }
+    final key = 'gecmis:$id';
+    final String message;
+    if (!result.changed && result.priceChange == null) {
+      message = _sessionMessages[key] ?? 'Sitedeki fiyat geçmişi zaten kayıtlı · ${result.count} kayıt';
+    } else {
+      message = [
+        'Sitedeki fiyat geçmişi alındı · ${result.count} kayıt · '
+            '${formatDate(history.points.first.day)} tarihinden beri',
+        if (result.priceChange != null) _describeChanges([result.priceChange!]),
+      ].join(' · ');
+    }
+    _sessionMessages[key] = message;
+    _setStatus(_Status.saved, message, listingId: id);
   }
 
   // ------------------------------------------------------------ tanılama
@@ -343,11 +544,35 @@ class _CapturePageState extends State<CapturePage> {
   // ------------------------------------------------------------ arayüz
 
   Future<void> _handleBack() async {
-    if (await _web.canGoBack()) {
+    if (_isBulk) {
+      await _close();
+    } else if (await _web.canGoBack()) {
       await _web.goBack();
     } else if (mounted) {
       Navigator.of(context).pop();
     }
+  }
+
+  /// Sürmekte olan toplu güncellemeyi yanlışlıkla kapatmamak için sorar.
+  Future<void> _close() async {
+    if (_isBulk && !_bulkDone) {
+      final stop = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Toplu güncelleme durdurulsun mu?'),
+          content: Text(
+            '${widget.queue!.length} ilandan $_queueIndex tanesi tamamlandı. '
+            'Kaydedilenler durur; kalanları sonra yeniden başlatabilirsin.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Sürdür')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Durdur')),
+          ],
+        ),
+      );
+      if (stop != true) return;
+    }
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -362,9 +587,9 @@ class _CapturePageState extends State<CapturePage> {
           leading: IconButton(
             tooltip: 'Kapat',
             icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: _close,
           ),
-          title: const Text('Sayfa kaydı'),
+          title: Text(_isBulk ? 'Toplu güncelleme' : 'Sayfa kaydı'),
           actions: [
             IconButton(
               tooltip: 'Yeniden oku',
@@ -403,9 +628,67 @@ class _CapturePageState extends State<CapturePage> {
                         ),
                       ),
             ),
+            if (_isBulk)
+              _BulkBar(
+                index: _queueIndex,
+                total: widget.queue!.length,
+                title: widget.queue![_queueIndex].title,
+                done: _bulkDone,
+                onSkip: _bulkWaiting && !_bulkDone ? () => _advance(skipped: true) : null,
+              ),
             Expanded(child: SafeArea(top: false, child: WebViewWidget(controller: _web))),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Toplu güncellemenin neresinde olunduğunu gösterir. Site giriş ya da
+/// doğrulama istediğinde "Atla" ile o ilan geçilebilir.
+class _BulkBar extends StatelessWidget {
+  const _BulkBar({
+    required this.index,
+    required this.total,
+    required this.title,
+    required this.done,
+    this.onSkip,
+  });
+
+  final int index;
+  final int total;
+  final String title;
+  final bool done;
+  final VoidCallback? onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surfaceContainer,
+      child: Column(
+        children: [
+          LinearProgressIndicator(value: done ? 1 : index / total, minHeight: 3),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    done ? '$total / $total · bitti' : '${index + 1} / $total · $title',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                if (onSkip != null)
+                  TextButton(onPressed: onSkip, child: const Text('Bu ilanı atla'))
+                else
+                  const SizedBox(height: 40),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

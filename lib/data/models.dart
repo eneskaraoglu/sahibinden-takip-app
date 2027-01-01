@@ -37,6 +37,8 @@ class Listing {
     this.currency,
     this.firstPrice,
     this.prevPrice,
+    this.siteFirstPrice,
+    this.sitePricesAt,
     this.description,
     this.thumbUrl,
     this.thumbPath,
@@ -54,6 +56,8 @@ class Listing {
         currency: m['currency'] as String?,
         firstPrice: m['first_price'] as int?,
         prevPrice: m['prev_price'] as int?,
+        siteFirstPrice: m['site_first_price'] as int?,
+        sitePricesAt: _date(m['site_prices_at']),
         description: m['description'] as String?,
         attributes: decodeAttributes(m['attributes'] as String?),
         thumbUrl: m['thumb_url'] as String?,
@@ -77,6 +81,13 @@ class Listing {
   final String? currency;
   final int? firstPrice;
   final int? prevPrice;
+
+  /// Sitenin fiyat tarihçesi bizim ilk kaydımızdan eskiye gidiyorsa oradaki
+  /// ilk fiyat.
+  final int? siteFirstPrice;
+
+  /// Sitenin fiyat tarihçesinin en son alındığı an; hiç alınmadıysa null.
+  final DateTime? sitePricesAt;
   final String? description;
   final Map<String, String> attributes;
   final String? thumbUrl;
@@ -94,6 +105,9 @@ class Listing {
   final int changeCount;
 
   bool get isRemoved => status == ListingStatus.removed;
+
+  /// Bilinen en eski fiyat: toplam değişim buna göre hesaplanır.
+  int? get startPrice => siteFirstPrice ?? firstPrice;
   String get displayTitle => title ?? 'İlan $id';
 
   /// Marka ve model, örn. "Audi A3 Sportback 30 TDI Sport". Araç değilse null.
@@ -253,10 +267,35 @@ class SavedSearch {
 }
 
 class PricePoint {
-  const PricePoint(this.at, this.amount);
+  const PricePoint(this.at, this.amount, {this.fromSite = false});
 
   final DateTime at;
   final int amount;
+
+  /// Sitenin fiyat tarihçesinden alındı: saati değil yalnızca günü bilinir.
+  final bool fromSite;
+}
+
+/// Uygulamanın kendi fiyat kayıtlarını sitenin fiyat tarihçesiyle birleştirir.
+///
+/// Site, ilanın favoriye eklendiği günden [siteReadAt] anına kadarki her
+/// değişikliği günüyle verir. O aralıktaki kendi kayıtlarımız aynı
+/// değişikliklerin daha geç fark edilmiş halleridir; bu yüzden aralıkta site
+/// esas alınır, aralığın öncesinde ve sonrasında kendi kayıtlarımız kullanılır.
+List<PricePoint> mergePriceHistory(List<PricePoint> own, List<PricePoint> site, DateTime? siteReadAt) {
+  if (site.isEmpty) return own;
+  final start = site.first.at;
+  final end = siteReadAt ?? site.last.at;
+  final merged = [
+    ...own.where((p) => p.at.isBefore(start)),
+    ...site,
+    ...own.where((p) => p.at.isAfter(end)),
+  ];
+  final out = <PricePoint>[];
+  for (final p in merged) {
+    if (out.isEmpty || out.last.amount != p.amount) out.add(p);
+  }
+  return out;
 }
 
 /// Fiyat değişikliği değerleri "865000 TL" biçiminde saklanır.

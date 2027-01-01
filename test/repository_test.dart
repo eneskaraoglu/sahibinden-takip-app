@@ -241,6 +241,9 @@ void main() {
           // İlk sürümün şeması: sonradan eklenen sütunlar yok.
           await db.execute('ALTER TABLE photos DROP COLUMN quality');
           await db.execute('ALTER TABLE listings DROP COLUMN detail_version');
+          await db.execute('ALTER TABLE listings DROP COLUMN site_prices_at');
+          await db.execute('ALTER TABLE listings DROP COLUMN site_first_price');
+          await db.execute('DROP TABLE site_prices');
         },
       ),
     );
@@ -266,7 +269,8 @@ void main() {
       '1234567890bbb': null,
     });
     final columns = await old.rawQuery('PRAGMA table_info(listings)');
-    expect(columns.map((c) => c['name']), contains('detail_version'));
+    expect(columns.map((c) => c['name']), containsAll(['detail_version', 'site_prices_at', 'site_first_price']));
+    expect(await old.query('site_prices'), isEmpty);
     await old.close();
     await dir.delete(recursive: true);
   });
@@ -387,5 +391,179 @@ void main() {
     await repo.deleteSearch(searchId);
     expect(await repo.listSearches(), isEmpty);
     expect(await repo.listListings(), hasLength(2));
+  });
+
+  group('sitenin fiyat tarihçesi', () {
+    SitePricePoint sp(int month, int dayNo, int price) =>
+        SitePricePoint(DateTime(month == 12 ? 2026 : 2027, month, dayNo), price, 'TL');
+    Future<List<(DateTime, int, bool)>> history() async =>
+        [for (final p in await repo.priceHistory('1234567890')) (p.at, p.amount, p.fromSite)];
+
+    test('kendi kayıtlarla birleştirme kuralları', () {
+      PricePoint own(int dayNo, int hour, int amount) => PricePoint(DateTime(2027, 1, dayNo, hour), amount);
+      PricePoint site(int dayNo, int amount) => PricePoint(DateTime(2027, 1, dayNo), amount, fromSite: true);
+      List<(int, int, bool)> merge(List<PricePoint> o, List<PricePoint> s, DateTime? readAt) =>
+          [for (final p in mergePriceHistory(o, s, readAt)) (p.at.day, p.amount, p.fromSite)];
+
+      // Site kaydı yoksa kendi kayıtlarımız olduğu gibi kalır.
+      expect(merge([own(5, 10, 100), own(8, 10, 90)], const [], null), [(5, 100, false), (8, 90, false)]);
+
+      // Site aralığındaki kendi kayıtlarımız atılır: site aynı değişiklikleri günüyle bilir.
+      expect(
+        merge(
+          [own(5, 10, 100), own(9, 10, 80)],
+          [site(2, 110), site(4, 100), site(6, 90), site(7, 80)],
+          DateTime(2027, 1, 9, 12),
+        ),
+        [(2, 110, true), (4, 100, true), (6, 90, true), (7, 80, true)],
+      );
+
+      // Favoriye eklemeden önceki ve site okunduktan sonraki kayıtlarımız korunur.
+      expect(
+        merge(
+          [own(1, 10, 120), own(3, 10, 100), own(12, 10, 70)],
+          [site(2, 100), site(6, 90)],
+          DateTime(2027, 1, 9, 12),
+        ),
+        [(1, 120, false), (2, 100, true), (6, 90, true), (12, 70, false)],
+      );
+
+      // Aynı fiyatın art arda iki kaydı tek satır olur; eskisi kalır.
+      expect(merge([own(1, 10, 100)], [site(2, 100), site(6, 90)], DateTime(2027, 1, 7)), [
+        (1, 100, false),
+        (6, 90, true),
+      ]);
+    });
+
+    test('takibe başlamadan önceki fiyatlar geçmişe eklenir', () async {
+      // 2 Ocak'ta 1.720.000 ile takibe alındı; site 31 Aralık'tan beri biliyor.
+      await repo.applyCapture(detail(price: '1.720.000 TL'), now: DateTime(2027, 1, 2, 9));
+      expect(await history(), [(DateTime(2027, 1, 2, 9), 1720000, false)]);
+
+      final r = (await repo.importSitePrices(
+        '1234567890',
+        [sp(12, 31, 1750000), sp(12, 31, 1740000), sp(12, 31, 1725000), sp(1, 1, 1720000)],
+        now: DateTime(2027, 1, 2, 10),
+      ))!;
+      expect(r.count, 4);
+      expect(r.changed, isTrue);
+      expect(r.priceChange, isNull);
+
+      expect(await history(), [
+        (DateTime(2026, 12, 31), 1750000, true),
+        (DateTime(2026, 12, 31, 0, 1), 1740000, true),
+        (DateTime(2026, 12, 31, 0, 2), 1725000, true),
+        (DateTime(2027, 1, 1), 1720000, true),
+      ]);
+
+      final l = (await repo.getListing('1234567890'))!;
+      expect(l.price, 1720000);
+      expect(l.firstPrice, 1720000);
+      expect(l.siteFirstPrice, 1750000);
+      expect(l.startPrice, 1750000);
+      expect(l.sitePricesAt, DateTime(2027, 1, 2, 10));
+      expect(l.changeCount, 0);
+      expect(await repo.changesFor('1234567890'), isEmpty);
+      // Kendi kaydımızda değişiklik yok ama site geçmişine göre fiyat düşmüş.
+      expect(await repo.listListings(filter: ListingFilter.priceChanged), hasLength(1));
+
+      // Sonradan kendi gördüğümüz değişiklik geçmişin sonuna eklenir.
+      await repo.applyCapture(detail(price: '1.700.000 TL'), now: DateTime(2027, 1, 5, 9));
+      expect((await history()).last, (DateTime(2027, 1, 5, 9), 1700000, false));
+      expect(await history(), hasLength(5));
+    });
+
+    test('aynı geçmiş yeniden alınınca bir şey değişmez', () async {
+      await repo.applyCapture(detail(price: '1.720.000 TL'), now: DateTime(2027, 1, 2, 9));
+      final points = [sp(12, 31, 1750000), sp(1, 1, 1720000)];
+      await repo.importSitePrices('1234567890', points, now: DateTime(2027, 1, 2, 10));
+      final again = (await repo.importSitePrices('1234567890', points, now: DateTime(2027, 1, 3, 10)))!;
+      expect(again.changed, isFalse);
+      expect(again.count, 2);
+      expect(await history(), hasLength(2));
+      expect((await repo.getListing('1234567890'))!.sitePricesAt, DateTime(2027, 1, 3, 10));
+    });
+
+    test('sitedeki güncel fiyat farklıysa fiyat değişikliği yazılır', () async {
+      await repo.applyCapture(detail(price: '1.750.000 TL'), now: DateTime(2026, 12, 31, 9));
+      final r = (await repo.importSitePrices(
+        '1234567890',
+        [sp(12, 31, 1750000), sp(1, 3, 1720000)],
+        now: DateTime(2027, 1, 4, 10),
+      ))!;
+      expect(r.priceChange!.oldValue, '1750000 TL');
+      expect(r.priceChange!.newValue, '1720000 TL');
+
+      final l = (await repo.getListing('1234567890'))!;
+      expect(l.price, 1720000);
+      expect(l.prevPrice, 1750000);
+      expect(l.siteFirstPrice, 1750000);
+      // Geçmişte değişikliğin sitedeki günü görünür, bizim fark ettiğimiz an değil.
+      expect(await history(), [
+        (DateTime(2026, 12, 31), 1750000, true),
+        (DateTime(2027, 1, 3), 1720000, true),
+      ]);
+    });
+
+    test('takip favoriden önce başladıysa kendi ilk fiyatımız korunur', () async {
+      await repo.applyCapture(detail(price: '1.800.000 TL'), now: DateTime(2026, 12, 20, 9));
+      await repo.applyCapture(detail(price: '1.750.000 TL'), now: DateTime(2026, 12, 28, 9));
+      await repo.importSitePrices(
+        '1234567890',
+        [sp(12, 31, 1750000), sp(1, 1, 1720000)],
+        now: DateTime(2027, 1, 1, 12),
+      );
+      expect(await history(), [
+        (DateTime(2026, 12, 20, 9), 1800000, false),
+        (DateTime(2026, 12, 28, 9), 1750000, false),
+        (DateTime(2027, 1, 1), 1720000, true),
+      ]);
+      final l = (await repo.getListing('1234567890'))!;
+      expect(l.siteFirstPrice, isNull);
+      expect(l.startPrice, 1800000);
+    });
+
+    test('favoriden çıkarılıp yeniden eklenen ilanda eski site kayıtları korunur', () async {
+      await repo.applyCapture(detail(price: '1.700.000 TL'), now: DateTime(2027, 1, 10, 9));
+      await repo.importSitePrices(
+        '1234567890',
+        [sp(12, 20, 1750000), sp(12, 25, 1720000), sp(1, 5, 1700000)],
+        now: DateTime(2027, 1, 10, 10),
+      );
+      final r = (await repo.importSitePrices(
+        '1234567890',
+        [sp(1, 5, 1700000), sp(1, 12, 1690000)],
+        now: DateTime(2027, 1, 13, 10),
+      ))!;
+      expect(r.count, 4);
+      expect(r.changed, isTrue);
+      expect([for (final p in await history()) p.$2], [1750000, 1720000, 1700000, 1690000]);
+      expect((await repo.getListing('1234567890'))!.price, 1690000);
+    });
+
+    test('takipte olmayan ilan için kayıt yapılmaz; ilan silinince geçmişi de silinir', () async {
+      expect(await repo.importSitePrices('1234567890', [sp(12, 31, 1750000)]), isNull);
+      expect(await db.query('site_prices'), isEmpty);
+
+      await repo.applyCapture(detail(price: '1.750.000 TL'), now: DateTime(2027, 1, 2, 9));
+      await repo.importSitePrices('1234567890', [sp(12, 31, 1750000)], now: DateTime(2027, 1, 2, 10));
+      expect(await db.query('site_prices'), hasLength(1));
+      await repo.deleteListing('1234567890');
+      expect(await db.query('site_prices'), isEmpty);
+    });
+
+    test('kaldırılmış ilanın durumuna dokunulmaz', () async {
+      await repo.applyCapture(detail(price: '1.750.000 TL'), now: DateTime(2027, 1, 2, 9));
+      await repo.markRemoved('1234567890');
+      final r = (await repo.importSitePrices(
+        '1234567890',
+        [sp(12, 31, 1760000), sp(1, 1, 1720000)],
+        now: DateTime(2027, 1, 3, 10),
+      ))!;
+      expect(r.priceChange, isNull);
+      final l = (await repo.getListing('1234567890'))!;
+      expect(l.isRemoved, isTrue);
+      expect(l.price, 1750000);
+    });
   });
 }

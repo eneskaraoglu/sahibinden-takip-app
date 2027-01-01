@@ -6,7 +6,17 @@ import 'package:sqflite/sqflite.dart';
 import '../parse/parsed.dart';
 import 'models.dart';
 
-const schemaVersion = 3;
+const schemaVersion = 4;
+
+const _createSitePrices = '''
+  CREATE TABLE site_prices(
+    listing_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    PRIMARY KEY(listing_id, position)
+  )''';
 
 /// Eski sürümle oluşturulmuş veritabanını günceller (yedekten geri yüklenenler dahil).
 Future<void> upgradeSchema(Database db, int oldVersion, int newVersion) async {
@@ -19,6 +29,12 @@ Future<void> upgradeSchema(Database db, int oldVersion, int newVersion) async {
   if (oldVersion < 3) {
     // Mevcut ilanlar, donanım ve boya/değişen bölümlerini okumayan ilk okuyucuyla kaydedildi.
     await db.execute('ALTER TABLE listings ADD COLUMN detail_version INTEGER NOT NULL DEFAULT 1');
+  }
+  if (oldVersion < 4) {
+    // Sitenin kendi fiyat tarihçesinden alınan kayıtlar.
+    await db.execute(_createSitePrices);
+    await db.execute('ALTER TABLE listings ADD COLUMN site_prices_at INTEGER');
+    await db.execute('ALTER TABLE listings ADD COLUMN site_first_price INTEGER');
   }
 }
 
@@ -35,6 +51,8 @@ Future<void> createSchema(Database db, int version) async {
       currency TEXT,
       first_price INTEGER,
       prev_price INTEGER,
+      site_first_price INTEGER,
+      site_prices_at INTEGER,
       description TEXT,
       attributes TEXT,
       thumb_url TEXT,
@@ -100,6 +118,7 @@ Future<void> createSchema(Database db, int version) async {
       last_seen_at INTEGER NOT NULL,
       PRIMARY KEY(search_id, listing_id)
     )''');
+  await db.execute(_createSitePrices);
   await db.execute('CREATE INDEX idx_snapshots_listing ON snapshots(listing_id, at)');
   await db.execute('CREATE INDEX idx_changes_listing ON changes(listing_id, at)');
   await db.execute('CREATE INDEX idx_photos_listing ON photos(listing_id, position)');
@@ -136,6 +155,20 @@ class CaptureResult {
   final bool snapshotWritten;
 
   bool get priceChanged => changes.any((c) => c.field == ChangeField.price);
+}
+
+/// Sitenin fiyat tarihçesini alma sonucu.
+class SitePriceImport {
+  const SitePriceImport({required this.count, required this.changed, this.priceChange});
+
+  /// İlan için kayıtlı site satırlarının sayısı.
+  final int count;
+
+  /// Önceki alıma göre yeni bilgi geldi mi?
+  final bool changed;
+
+  /// Sitedeki güncel fiyat kayıtlı fiyattan farklıysa yazılan değişiklik.
+  final ChangeRecord? priceChange;
 }
 
 class Repository {
@@ -448,7 +481,7 @@ class Repository {
 
   Future<void> deleteListing(String id) async {
     await db.transaction((txn) async {
-      for (final table in const ['snapshots', 'changes', 'photos', 'search_listings']) {
+      for (final table in const ['snapshots', 'changes', 'photos', 'search_listings', 'site_prices']) {
         await txn.delete(table, where: 'listing_id = ?', whereArgs: [id]);
       }
       await txn.delete('listings', where: 'id = ?', whereArgs: [id]);
@@ -480,7 +513,8 @@ class Repository {
       case ListingFilter.all:
         break;
       case ListingFilter.priceChanged:
-        where.add('l.prev_price IS NOT NULL');
+        where.add('(l.prev_price IS NOT NULL OR '
+            '(l.site_first_price IS NOT NULL AND l.price IS NOT NULL AND l.site_first_price != l.price))');
       case ListingFilter.removed:
         where.add("l.status = '${ListingStatus.removed}'");
     }
@@ -552,16 +586,21 @@ class Repository {
     return out;
   }
 
-  /// Grafikte gösterilecek fiyat noktaları: ilk görülen fiyat ve her değişiklik.
+  /// Fiyatın bilinen seyri: kendi kayıtlarımız (ilk görülen fiyat ve her
+  /// değişiklik) ile varsa sitenin fiyat tarihçesi birleştirilir.
   Future<List<PricePoint>> priceHistory(String id) async {
     final listing = await getListing(id);
     if (listing == null) return const [];
+    return mergePriceHistory(await _ownPrices(db, listing), await _sitePrices(db, id), listing.sitePricesAt);
+  }
+
+  Future<List<PricePoint>> _ownPrices(DatabaseExecutor db, Listing listing) async {
     final points = <PricePoint>[];
     if (listing.firstPrice != null) points.add(PricePoint(listing.firstSeen, listing.firstPrice!));
     final rows = await db.query(
       'changes',
       where: 'listing_id = ? AND field = ?',
-      whereArgs: [id, ChangeField.price],
+      whereArgs: [listing.id, ChangeField.price],
       orderBy: 'at, id',
     );
     for (final r in rows.map(ChangeRecord.fromMap)) {
@@ -569,6 +608,104 @@ class Repository {
       if (p != null) points.add(PricePoint(r.at, p.amount));
     }
     return points;
+  }
+
+  Future<List<PricePoint>> _sitePrices(DatabaseExecutor db, String id) async {
+    final rows = await db.query('site_prices', where: 'listing_id = ?', whereArgs: [id], orderBy: 'position');
+    final points = <PricePoint>[];
+    String? lastDay;
+    var sameDay = 0;
+    for (final r in rows) {
+      final day = r['day']! as String;
+      // Site yalnızca günü verir; aynı güne düşen kayıtlar sıralarını korusun
+      // diye birer dakika arayla dizilir.
+      sameDay = day == lastDay ? sameDay + 1 : 0;
+      lastDay = day;
+      points.add(PricePoint(
+        DateTime.parse(day).add(Duration(minutes: sameDay)),
+        r['price']! as int,
+        fromSite: true,
+      ));
+    }
+    return points;
+  }
+
+  /// Sitenin fiyat tarihçesinden okunan satırları kaydeder. İlan takipte
+  /// değilse null döner.
+  ///
+  /// İlan favorilerden çıkarılıp yeniden eklendiğinde site geçmişi yeni
+  /// tarihten başlatır; bu yüzden daha önce alınmış, yeni listeden eski
+  /// satırlar silinmez. Sitedeki güncel fiyat kayıtlı fiyattan farklıysa bu da
+  /// fiyat değişikliği olarak yazılır.
+  Future<SitePriceImport?> importSitePrices(
+    String listingId,
+    List<SitePricePoint> points, {
+    DateTime? now,
+  }) async {
+    if (points.isEmpty) throw ArgumentError.value(points, 'points', 'boş olamaz');
+    final at = now ?? DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    String dayKey(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${two(d.month)}-${two(d.day)}';
+
+    final result = await db.transaction((txn) async {
+      Future<Listing?> read() async {
+        final rows = await txn.query('listings', where: 'id = ?', whereArgs: [listingId]);
+        return rows.isEmpty ? null : Listing.fromMap(rows.first);
+      }
+
+      var listing = await read();
+      if (listing == null) return null;
+
+      final firstDay = dayKey(points.first.day);
+      final old = await txn.query(
+        'site_prices',
+        columns: ['day', 'price', 'currency'],
+        where: 'listing_id = ?',
+        whereArgs: [listingId],
+        orderBy: 'position',
+      );
+      final rows = <Map<String, Object?>>[
+        for (final r in old)
+          if ((r['day']! as String).compareTo(firstDay) < 0) Map.of(r),
+        for (final p in points) {'day': dayKey(p.day), 'price': p.price, 'currency': p.currency},
+      ];
+      final changed = rows.length != old.length ||
+          [for (var i = 0; i < rows.length; i++) i].any((i) => !mapEquals(rows[i], old[i]));
+      if (changed) {
+        await txn.delete('site_prices', where: 'listing_id = ?', whereArgs: [listingId]);
+        for (var i = 0; i < rows.length; i++) {
+          await txn.insert('site_prices', {'listing_id': listingId, 'position': i, ...rows[i]});
+        }
+      }
+
+      ChangeRecord? priceChange;
+      final last = points.last;
+      if (!listing.isRemoved && (last.price != listing.price || last.currency != (listing.currency ?? 'TL'))) {
+        final applied = await _apply(
+          txn,
+          ParsedListing(id: listingId, isDetail: false, price: last.price, currency: last.currency),
+          at,
+          null,
+          null,
+        );
+        priceChange = applied.changes.where((c) => c.field == ChangeField.price).firstOrNull;
+        listing = (await read())!;
+      }
+
+      final history = mergePriceHistory(await _ownPrices(txn, listing), await _sitePrices(txn, listingId), at);
+      await txn.update(
+        'listings',
+        {
+          'site_prices_at': at.millisecondsSinceEpoch,
+          'site_first_price': history.isNotEmpty && history.first.fromSite ? history.first.amount : null,
+        },
+        where: 'id = ?',
+        whereArgs: [listingId],
+      );
+      return SitePriceImport(count: rows.length, changed: changed, priceChange: priceChange);
+    });
+    _bump();
+    return result;
   }
 
   // ------------------------------------------------------------ aramalar

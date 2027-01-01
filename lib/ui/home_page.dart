@@ -8,6 +8,7 @@ import '../core/share_channel.dart';
 import '../data/backup.dart';
 import '../data/models.dart';
 import '../data/services.dart';
+import 'actions.dart';
 import 'ai_prompt_page.dart';
 import 'capture_page.dart';
 import 'listing_list.dart';
@@ -97,6 +98,11 @@ class _HomePageState extends State<HomePage> {
     if (uri != null && mounted) _openCapture(uri);
   }
 
+  Future<void> _bulkUpdate() async {
+    final listings = await _services.repo.listListings();
+    if (mounted) await startBulkUpdate(context, listings);
+  }
+
   Future<void> _backup() async {
     setState(() => _busy = true);
     try {
@@ -152,11 +158,13 @@ class _HomePageState extends State<HomePage> {
           PopupMenuButton<String>(
             enabled: !_busy,
             onSelected: (value) => switch (value) {
+              'bulk' => _bulkUpdate(),
               'questions' => AiPromptPage.open(context),
               'backup' => _backup(),
               _ => _restore(),
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'bulk', child: Text('İlanları topluca güncelle')),
               PopupMenuItem(value: 'questions', child: Text('Yapay zekâ soruları')),
               PopupMenuDivider(),
               PopupMenuItem(value: 'backup', child: Text('Yedekle')),
@@ -256,18 +264,26 @@ class _SearchesTabState extends State<_SearchesTab> {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, i) {
         final s = searches[i];
-        return ListTile(
-          leading: const Icon(Icons.manage_search),
-          title: Text(s.displayTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            [
-              '${s.listingCount} ilan',
-              if (s.lastCapturedAt != null) 'son kayıt ${formatDateTime(s.lastCapturedAt!)}',
-            ].join(' · '),
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => SearchPage(searchId: s.id)),
+        // Sağa kaydırınca silme: bırakınca onay sorulur.
+        return Dismissible(
+          key: ValueKey(s.id),
+          direction: DismissDirection.startToEnd,
+          background: const DeleteSwipeBackground(),
+          confirmDismiss: (_) => confirmAndDeleteSearch(context, s),
+          onDismissed: (_) => setState(() => _searches?.removeWhere((x) => x.id == s.id)),
+          child: ListTile(
+            leading: const Icon(Icons.manage_search),
+            title: Text(s.displayTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              [
+                '${s.listingCount} ilan',
+                if (s.lastCapturedAt != null) 'son kayıt ${formatDateTime(s.lastCapturedAt!)}',
+              ].join(' · '),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => SearchPage(searchId: s.id)),
+            ),
           ),
         );
       },
