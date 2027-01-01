@@ -1,0 +1,483 @@
+/// Kaydedilen sayfa HTML'inden ilan bilgilerini çıkarır.
+///
+/// Ayrıştırma bilerek uygulama içi tarayıcıda değil burada, saf Dart ile
+/// yapılır: böylece birim testleriyle sınanabilir ve sitenin yapısı
+/// değiştiğinde saklanan ham HTML yeniden işlenebilir.
+library;
+
+import 'dart:convert';
+
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' as html_parser;
+
+import '../core/links.dart';
+import '../core/money.dart';
+import 'parsed.dart';
+
+final _photoRe = RegExp(
+  r'(https?://[a-z0-9.\-]*shbdn\.com/photos/(?:\d+/)+)(?:[a-z0-9]+_)?(\d{6,}[a-z0-9]*)\.(?:jpe?g|png|webp|avif)',
+  caseSensitive: false,
+);
+
+final _removedRe = RegExp(
+  r'[İi]lan[ıi]?\s+(?:artık\s+)?yayında\s+değil|yayından\s+kald[ıi]r[ıi]l|'
+  r'[İi]lan\s+bulunamad[ıi]|yayın\s+süresi\s+(?:dolmuş|sona\s+er)',
+  caseSensitive: false,
+  unicode: true,
+);
+
+final _listingHrefRe = RegExp(r'/(?:ilan|listing)/[^"\s?#]*-(\d{8,12})(?:/|$)');
+
+ParsedPage parsePage(String html, String url) {
+  final doc = html_parser.parse(html);
+  final uri = Uri.tryParse(url);
+  final pageTitle = _clean(doc.querySelector('title')?.text);
+  final jsonLd = _readJsonLd(doc);
+
+  // Betik ve şablon içerikleri metin aramalarını yanıltmasın.
+  for (final e in doc.querySelectorAll('script, style, noscript, template')) {
+    e.remove();
+  }
+
+  final urlListingId = uri == null ? null : listingIdFromUri(uri);
+  final hasStrongMarkers = doc.querySelector('#classifiedId') != null ||
+      doc.querySelector('.classifiedPriceValue') != null ||
+      doc.querySelector('.classifiedInfoItem') != null;
+
+  if (urlListingId != null || hasStrongMarkers) {
+    if (!hasStrongMarkers && urlListingId != null && _looksRemoved(doc)) {
+      return ParsedPage(
+        kind: PageKind.removed,
+        url: url,
+        pageTitle: pageTitle,
+        listingId: urlListingId,
+      );
+    }
+    final detail = _parseDetail(doc, html, uri, jsonLd, hasStrongMarkers);
+    if (detail != null) {
+      return ParsedPage(kind: PageKind.detail, url: url, pageTitle: pageTitle, detail: detail);
+    }
+    // İlan adresi ama ilan okunamadı: büyük olasılıkla giriş/doğrulama sayfası.
+    return ParsedPage(kind: PageKind.unknown, url: url, pageTitle: pageTitle, listingId: urlListingId);
+  }
+
+  final items = _parseSearch(doc, uri, jsonLd);
+  if (items.isNotEmpty) {
+    return ParsedPage(kind: PageKind.search, url: url, pageTitle: pageTitle, items: items);
+  }
+  return ParsedPage(kind: PageKind.unknown, url: url, pageTitle: pageTitle);
+}
+
+// ---------------------------------------------------------------- ilan sayfası
+
+ParsedListing? _parseDetail(
+  Document doc,
+  String rawHtml,
+  Uri? uri,
+  List<Map<String, dynamic>> jsonLd,
+  bool hasStrongMarkers,
+) {
+  final id = _detailId(doc, uri);
+  if (id == null) return null;
+
+  Money? money = parseMoney(_firstText(doc, const [
+    '.classifiedPriceValue',
+    '.classifiedInfo h3',
+    '[itemprop="price"]',
+  ]));
+  final ldProduct = _jsonLdProductFor(jsonLd, id);
+  money ??= _moneyFromOffer(ldProduct?['offers']);
+  if (money == null) {
+    final amount = doc.querySelector('meta[property="product:price:amount"]')?.attributes['content'];
+    final cur = doc.querySelector('meta[property="product:price:currency"]')?.attributes['content'];
+    final parsed = amount == null ? null : double.tryParse(amount);
+    if (parsed != null) money = Money(parsed.round(), normalizeCurrency(cur ?? 'TL'));
+  }
+
+  if (money == null && !hasStrongMarkers) return null;
+
+  final attributes = _detailAttributes(doc);
+  final title = _firstText(doc, const ['.classifiedDetailTitle h1', 'h1']) ??
+      _clean(ldProduct?['name']?.toString()) ??
+      _clean(doc.querySelector('meta[property="og:title"]')?.attributes['content']);
+
+  final descEl = doc.querySelector('#classifiedDescription') ??
+      doc.querySelector('[itemprop="description"]');
+  final description = descEl == null ? null : _blockText(descEl);
+
+  final location = _clean(
+    (doc.querySelector('.classifiedLocation') ?? doc.querySelector('.classifiedInfo h2'))?.text,
+  );
+
+  final photos = _detailPhotos(doc, rawHtml, id);
+  final category = _breadcrumb(doc, jsonLd);
+
+  final canonical = doc.querySelector('link[rel="canonical"]')?.attributes['href'] ??
+      doc.querySelector('meta[property="og:url"]')?.attributes['content'];
+  final canonicalUri = canonical == null ? null : Uri.tryParse(canonical);
+  final url = (canonicalUri != null && listingIdFromUri(canonicalUri) == id)
+      ? canonicalUri.toString()
+      : uri?.replace(query: null, fragment: null).toString().replaceFirst(RegExp(r'[?#]$'), '');
+
+  return ParsedListing(
+    id: id,
+    isDetail: true,
+    url: url,
+    title: title,
+    price: money?.amount,
+    currency: money?.currency,
+    location: location,
+    summary: summarizeAttributes(attributes, category),
+    category: category,
+    description: (description == null || description.isEmpty) ? null : description,
+    thumbUrl: photos.isEmpty ? null : photos.first.mediumUrl,
+    attributes: attributes,
+    photos: photos,
+  );
+}
+
+String? _detailId(Document doc, Uri? uri) {
+  final idEl = doc.querySelector('#classifiedId');
+  final candidates = <String?>[
+    idEl?.attributes['data-classifiedid'],
+    idEl?.text,
+    doc.querySelector('#classifiedIdValue')?.attributes['value'],
+  ];
+  for (final c in candidates) {
+    final digits = c?.replaceAll(RegExp(r'\D'), '') ?? '';
+    if (digits.length >= 8 && digits.length <= 12) return digits;
+  }
+  if (uri != null) {
+    final fromUrl = listingIdFromUri(uri);
+    if (fromUrl != null) return fromUrl;
+  }
+  final og = doc.querySelector('meta[property="og:url"]')?.attributes['content'];
+  final ogUri = og == null ? null : Uri.tryParse(og);
+  return ogUri == null ? null : listingIdFromUri(ogUri);
+}
+
+Map<String, String> _detailAttributes(Document doc) {
+  final out = <String, String>{};
+
+  void add(String? k, String? v) {
+    final key = _clean(k)?.replaceFirst(RegExp(r'\s*:$'), '');
+    final value = _clean(v);
+    if (key == null || value == null) return;
+    if (key.length > 60 || value.length > 200) return;
+    if (key == 'İlan No') return;
+    out.putIfAbsent(key, () => value);
+  }
+
+  for (final item in doc.querySelectorAll('.classifiedInfoItem')) {
+    add(item.querySelector('dt')?.text, item.querySelector('dd')?.text);
+  }
+  if (out.isEmpty) {
+    for (final li in doc.querySelectorAll('.classifiedInfoList li')) {
+      add(li.querySelector('strong')?.text, li.querySelector('span')?.text);
+    }
+  }
+  if (out.isEmpty) {
+    for (final dl in doc.querySelectorAll('dl')) {
+      String? pendingKey;
+      for (final child in dl.querySelectorAll('dt, dd')) {
+        if (child.localName == 'dt') {
+          pendingKey = child.text;
+        } else if (pendingKey != null) {
+          add(pendingKey, child.text);
+          pendingKey = null;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+List<PhotoRef> _detailPhotos(Document doc, String rawHtml, String id) {
+  final seen = <String>{};
+  final out = <PhotoRef>[];
+
+  void scan(String text, {required bool requireIdPrefix}) {
+    for (final m in _photoRe.allMatches(text)) {
+      final key = m.group(2)!;
+      if (requireIdPrefix && !key.startsWith(id)) continue;
+      if (seen.add(key)) out.add(PhotoRef(key: key, dir: m.group(1)!));
+    }
+  }
+
+  // Sayfadaki benzer ilanların fotoğrafları karışmasın diye yalnızca dosya adı
+  // bu ilanın numarasıyla başlayanlar alınır.
+  scan(rawHtml.replaceAll(r'\/', '/'), requireIdPrefix: true);
+  if (out.isEmpty) {
+    for (final box in doc.querySelectorAll('.classifiedDetailPhotos, .classifiedDetailThumbList')) {
+      scan(box.outerHtml, requireIdPrefix: false);
+    }
+  }
+  return out;
+}
+
+String? _breadcrumb(Document doc, List<Map<String, dynamic>> jsonLd) {
+  for (final node in jsonLd) {
+    if (node['@type'] != 'BreadcrumbList') continue;
+    final items = node['itemListElement'];
+    if (items is! List) continue;
+    final names = <String>[];
+    for (final it in items) {
+      if (it is! Map) continue;
+      final name = _clean((it['name'] ?? (it['item'] is Map ? it['item']['name'] : null))?.toString());
+      if (name != null && name != 'Anasayfa') names.add(name);
+    }
+    if (names.isNotEmpty) return names.join(' > ');
+  }
+  final links = doc.querySelectorAll('.classifiedBreadCrumb a, .breadcrumb a');
+  final names = [
+    for (final a in links)
+      if (_clean(a.text) != null && _clean(a.text) != 'Anasayfa') _clean(a.text)!,
+  ];
+  return names.isEmpty ? null : names.join(' > ');
+}
+
+/// Listede gösterilecek kısa özeti özelliklerden üretir.
+String? summarizeAttributes(Map<String, String> attrs, String? category) {
+  if (attrs.isEmpty) return null;
+  final parts = <String>[];
+  final name = [attrs['Marka'], attrs['Seri'], attrs['Model']].whereType<String>().join(' ');
+  if (name.isNotEmpty) parts.add(name);
+  if (attrs['Yıl'] != null) parts.add(attrs['Yıl']!);
+  if (attrs['KM'] != null) parts.add('${attrs['KM']} km');
+  if (parts.isNotEmpty) return parts.join(' · ');
+
+  const skip = {'İlan Tarihi', 'Kimden', 'Takas'};
+  for (final e in attrs.entries) {
+    if (skip.contains(e.key)) continue;
+    parts.add('${e.key}: ${e.value}');
+    if (parts.length == 3) break;
+  }
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+bool _looksRemoved(Document doc) {
+  final text = doc.body?.text ?? '';
+  return _removedRe.hasMatch(text);
+}
+
+// ---------------------------------------------------------------- arama listesi
+
+List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynamic>> jsonLd) {
+  final byId = <String, ParsedListing>{};
+
+  // 1) Masaüstü tablo görünümü.
+  for (final row in doc.querySelectorAll('tr.searchResultsItem')) {
+    final id = row.attributes['data-id'];
+    if (id == null || !RegExp(r'^\d{8,12}$').hasMatch(id)) continue; // reklam satırı
+    final link = row.querySelector('a.classifiedTitle') ?? row.querySelector('a[href*="/ilan/"]');
+    final money = parseMoney(row.querySelector('.searchResultsPriceValue')?.text);
+    final locEl = row.querySelector('.searchResultsLocationValue');
+    final tags = row
+        .querySelectorAll('td.searchResultsTagAttributeValue')
+        .map((e) => _clean(e.text))
+        .whereType<String>()
+        .join(' ');
+    final others = row
+        .querySelectorAll('td.searchResultsAttributeValue')
+        .map((e) => _clean(e.text))
+        .whereType<String>();
+    final summary = [if (tags.isNotEmpty) tags, ...others].join(' · ');
+    byId[id] = ParsedListing(
+      id: id,
+      isDetail: false,
+      url: _resolve(uri, link?.attributes['href']),
+      title: _clean(link?.text) ?? _clean(link?.attributes['title']),
+      price: money?.amount,
+      currency: money?.currency,
+      location: locEl == null ? null : _blockText(locEl).replaceAll('\n', ' / '),
+      summary: summary.isEmpty ? null : summary,
+      thumbUrl: _firstPhotoUrl(row.outerHtml),
+    );
+  }
+
+  // 2) Yapısal veri (JSON-LD): farklı görünümlerde de bulunur.
+  for (final node in jsonLd) {
+    final offers = node['offers'];
+    if (offers is! Map) continue;
+    final offerUrl = offers['url']?.toString();
+    var id = node['sku']?.toString();
+    if (id == null || !RegExp(r'^\d{8,12}$').hasMatch(id)) {
+      id = offerUrl == null ? null : _listingHrefRe.firstMatch(offerUrl)?.group(1);
+    }
+    if (id == null) continue;
+    final money = _moneyFromOffer(offers);
+    final image = node['image'];
+    final imageUrl = image is Map ? image['contentUrl']?.toString() : image?.toString();
+    final existing = byId[id];
+    if (existing == null) {
+      final brand = node['brand'] is Map ? node['brand']['name']?.toString() : null;
+      final engine = node['vehicleEngine'] is Map ? node['vehicleEngine']['name']?.toString() : null;
+      final summary = [brand, engine].map(_clean).whereType<String>().join(' ');
+      byId[id] = ParsedListing(
+        id: id,
+        isDetail: false,
+        url: _resolve(uri, offerUrl),
+        title: _clean(node['name']?.toString()),
+        price: money?.amount,
+        currency: money?.currency,
+        summary: summary.isEmpty ? null : summary,
+        thumbUrl: imageUrl == null ? null : _firstPhotoUrl(imageUrl),
+      );
+    } else {
+      existing.url ??= _resolve(uri, offerUrl);
+      existing.title ??= _clean(node['name']?.toString());
+      if (existing.price == null && money != null) {
+        existing.price = money.amount;
+        existing.currency = money.currency;
+      }
+      existing.thumbUrl ??= imageUrl == null ? null : _firstPhotoUrl(imageUrl);
+    }
+  }
+
+  if (byId.isNotEmpty) return byId.values.toList();
+
+  // 3) Son çare: ilan linklerinden ve çevrelerindeki fiyat metninden oku.
+  for (final a in doc.querySelectorAll('a[href]')) {
+    final href = a.attributes['href']!;
+    final id = _listingHrefRe.firstMatch(href)?.group(1);
+    if (id == null || byId.containsKey(id)) continue;
+    Element? box = a;
+    Money? money;
+    for (var depth = 0; depth < 8 && box != null; depth++) {
+      final ids = box
+          .querySelectorAll('a[href]')
+          .map((e) => _listingHrefRe.firstMatch(e.attributes['href']!)?.group(1))
+          .whereType<String>()
+          .toSet();
+      if (ids.length > 1) break; // birden fazla ilanı kapsayan kutuya çıktık
+      money = parseMoney(box.text);
+      if (money != null) break;
+      box = box.parent;
+    }
+    if (money == null) continue;
+    final text = _clean(a.text);
+    byId[id] = ParsedListing(
+      id: id,
+      isDetail: false,
+      url: _resolve(uri, href),
+      title: _clean(a.attributes['title']) ??
+          (text != null && text.length > 5 ? text : _clean(a.querySelector('img')?.attributes['alt'])),
+      price: money.amount,
+      currency: money.currency,
+      thumbUrl: box == null ? null : _firstPhotoUrl(box.outerHtml),
+    );
+  }
+  return byId.values.toList();
+}
+
+// ---------------------------------------------------------------- yardımcılar
+
+List<Map<String, dynamic>> _readJsonLd(Document doc) {
+  final out = <Map<String, dynamic>>[];
+
+  void walk(Object? node) {
+    if (node is List) {
+      node.forEach(walk);
+    } else if (node is Map) {
+      out.add(node.cast<String, dynamic>());
+      walk(node['@graph']);
+      final items = node['itemListElement'];
+      if (items is List && node['@type'] != 'BreadcrumbList') {
+        for (final it in items) {
+          walk(it is Map && it['item'] is Map ? it['item'] : it);
+        }
+      }
+    }
+  }
+
+  for (final s in doc.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      walk(jsonDecode(s.text));
+    } catch (_) {
+      // Bozuk JSON-LD yok sayılır; diğer kaynaklara düşülür.
+    }
+  }
+  return out;
+}
+
+Map<String, dynamic>? _jsonLdProductFor(List<Map<String, dynamic>> jsonLd, String id) {
+  for (final node in jsonLd) {
+    if (node['offers'] is Map && node['sku']?.toString() == id) return node;
+  }
+  return null;
+}
+
+Money? _moneyFromOffer(Object? offers) {
+  if (offers is! Map) return null;
+  final raw = offers['price']?.toString();
+  if (raw == null) return null;
+  final value = double.tryParse(raw.replaceAll(',', '.'));
+  if (value == null) return null;
+  return Money(value.round(), normalizeCurrency(offers['priceCurrency']?.toString() ?? 'TL'));
+}
+
+String? _firstPhotoUrl(String html) {
+  final m = _photoRe.firstMatch(html.replaceAll(r'\/', '/'));
+  if (m == null) return null;
+  return PhotoRef(key: m.group(2)!, dir: m.group(1)!).mediumUrl;
+}
+
+String? _resolve(Uri? base, String? href) {
+  if (href == null || href.isEmpty) return null;
+  final target = Uri.tryParse(href);
+  if (target == null) return null;
+  if (target.hasScheme) return target.toString();
+  final origin = base ?? Uri.parse('https://www.sahibinden.com/');
+  return origin.resolveUri(target).toString();
+}
+
+String? _firstText(Document doc, List<String> selectors) {
+  for (final s in selectors) {
+    final text = _clean(doc.querySelector(s)?.text);
+    if (text != null) return text;
+  }
+  return null;
+}
+
+/// Boşlukları teke indirir; boş metin için null döner.
+String? _clean(String? text) {
+  if (text == null) return null;
+  final t = text.replaceAll('\u00a0', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  return t.isEmpty ? null : t;
+}
+
+const _blockTags = {
+  'p', 'div', 'li', 'ul', 'ol', 'tr', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section',
+};
+
+/// Satır sonlarını koruyarak düz metin üretir (açıklama gibi uzun metinler için).
+String _blockText(Element root) {
+  final sb = StringBuffer();
+
+  void walk(Node node) {
+    if (node is Text) {
+      sb.write(node.text.replaceAll(RegExp(r'[ \t\r\n\u00a0]+'), ' '));
+    } else if (node is Element) {
+      if (node.localName == 'br') {
+        sb.write('\n');
+        return;
+      }
+      final block = _blockTags.contains(node.localName);
+      if (block) sb.write('\n');
+      node.nodes.forEach(walk);
+      if (block) sb.write('\n');
+    }
+  }
+
+  walk(root);
+  final lines = sb.toString().split('\n').map((l) => l.trim()).toList();
+  final out = <String>[];
+  for (final line in lines) {
+    if (line.isEmpty && (out.isEmpty || out.last.isEmpty)) continue;
+    out.add(line);
+  }
+  while (out.isNotEmpty && out.last.isEmpty) {
+    out.removeLast();
+  }
+  return out.join('\n');
+}

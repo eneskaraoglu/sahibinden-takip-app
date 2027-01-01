@@ -1,0 +1,83 @@
+/// Ayrıştırıcının ürettiği, veritabanından bağımsız veri sınıfları.
+library;
+
+enum PageKind { detail, search, removed, unknown }
+
+/// Bir ilan fotoğrafı. [key] boyut ön eki (x5_, thmb_ ...) atılmış dosya adıdır
+/// ve fotoğrafın kimliği olarak kullanılır.
+class PhotoRef {
+  const PhotoRef({required this.key, required this.dir});
+
+  final String key;
+
+  /// Sonunda "/" olan klasör adresi, örn. https://i0.shbdn.com/photos/65/53/51/
+  final String dir;
+
+  String get fullUrl => '$dir$key.jpg';
+  String get mediumUrl => '${dir}x5_$key.jpg';
+}
+
+class ParsedListing {
+  ParsedListing({
+    required this.id,
+    required this.isDetail,
+    this.url,
+    this.title,
+    this.price,
+    this.currency,
+    this.location,
+    this.summary,
+    this.category,
+    this.description,
+    this.thumbUrl,
+    Map<String, String>? attributes,
+    List<PhotoRef>? photos,
+  })  : attributes = attributes ?? <String, String>{},
+        photos = photos ?? <PhotoRef>[];
+
+  final String id;
+
+  /// true: ilan sayfasından okundu (açıklama, özellikler, fotoğraflar var).
+  /// false: arama listesindeki bir satırdan okundu (yalnızca özet bilgiler).
+  final bool isDetail;
+
+  String? url;
+  String? title;
+  int? price;
+  String? currency;
+  String? location;
+
+  /// Listede gösterilecek kısa özet, örn. "Skoda Octavia 1.6 TDI · 2018 · 240.000 km".
+  String? summary;
+
+  /// Kategori yolu, örn. "Vasıta > Otomobil > Skoda > Octavia".
+  String? category;
+  String? description;
+  String? thumbUrl;
+  final Map<String, String> attributes;
+  final List<PhotoRef> photos;
+}
+
+class ParsedPage {
+  ParsedPage({
+    required this.kind,
+    required this.url,
+    this.pageTitle,
+    this.detail,
+    this.listingId,
+    List<ParsedListing>? items,
+  }) : items = items ?? <ParsedListing>[];
+
+  final PageKind kind;
+  final String url;
+  final String? pageTitle;
+
+  /// [PageKind.detail] için ilan.
+  final ParsedListing? detail;
+
+  /// [PageKind.removed] için adresten okunan ilan numarası.
+  final String? listingId;
+
+  /// [PageKind.search] için listedeki ilanlar.
+  final List<ParsedListing> items;
+}
