@@ -1,0 +1,124 @@
+/// Sitenin masaüstü sayfa yapısı örnek alınarak hazırlanmış, içeriği uydurma
+/// test sayfaları.
+library;
+
+const detailUrl =
+    'https://www.sahibinden.com/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay';
+
+String detailHtml({
+  String price = '865.000 TL',
+  String km = '240.000',
+  String description = '<p>Araç temizdir.</p><p>Takas olur.<br>Pazarlık payı vardır.</p>',
+  List<String> photoKeys = const ['1234567890aaa', '1234567890bbb', '1234567890ccc'],
+}) {
+  final main = photoKeys
+      .map((k) => '<picture class="s-picture"><img class="s-image stdImg" '
+          'src="https://i0.shbdn.com/photos/65/53/51/x5_$k.jpg"></picture>')
+      .join();
+  final thumbs = photoKeys
+      .map((k) => '<li><img class="s-image thmbImg" '
+          'src="https://i0.shbdn.com/photos/65/53/51/thmb_$k.jpg"></li>')
+      .join();
+  return '''
+<!DOCTYPE html><html><head>
+<title>Skoda / Octavia / TEMİZ AİLE ARACI sahibinden.comda - 1234567890</title>
+<meta property="og:url" content="$detailUrl">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+ {"@type":"ListItem","item":"https://www.sahibinden.com/kategori/vasita","name":"Vasıta","position":1},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/kategori/otomobil","name":"Otomobil","position":2},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/skoda","name":"Skoda","position":3}]}
+</script>
+<script>var messages = {"removed": "Bu ilan yayından kaldırılmıştır"};</script>
+</head><body>
+<div class="classifiedDetail">
+ <div class="classifiedDetailTitle"><h1>TEMİZ AİLE ARACI</h1>
+  <ul class="classifiedEvents"><li><a href="#">Favorilerime Ekle</a></li></ul></div>
+ <div class="classifiedDetailPhotos">
+  <div class="classifiedDetailMainPhoto">$main</div>
+  <ul class="classifiedDetailThumbList">$thumbs</ul>
+ </div>
+ <div class="classifiedInfo">
+  <div class="classifiedPrice"><h3 class="classifiedPriceValue"> $price</h3>
+   <p id="initialPriceTemplate" class="history-body"></p></div>
+  <p class="classifiedLocation">Tekirdağ / Çorlu /
+     Önerler Mh.</p>
+  <dl class="classifiedInfoList">
+   <div class="classifiedInfoItem"><dt>İlan No</dt>
+    <dd class="classifiedId" id="classifiedId" data-classifiedid="1234567890">1234567890</dd></div>
+   <div class="classifiedInfoItem"><dt>İlan Tarihi</dt><dd> 01 Ocak 2027</dd></div>
+   <div class="classifiedInfoItem"><dt>Marka</dt><dd>Skoda</dd></div>
+   <div class="classifiedInfoItem"><dt>Seri</dt><dd>Octavia</dd></div>
+   <div class="classifiedInfoItem"><dt>Model</dt><dd>1.6 TDI Optimal</dd></div>
+   <div class="classifiedInfoItem"><dt>Yıl</dt><dd>2018</dd></div>
+   <div class="classifiedInfoItem"><dt>KM</dt><dd>$km</dd></div>
+  </dl>
+ </div>
+ <div class="uiBox"><div id="classifiedDescription" class="uiBoxContainer">$description</div></div>
+ <div class="similar">
+  <a href="/ilan/vasita-otomobil-baska-ilan-9999999999/detay">
+   <img src="https://i0.shbdn.com/photos/11/22/33/lthmb_9999999999zzz.jpg"> 500.000 TL</a>
+ </div>
+</div></body></html>''';
+}
+
+const searchUrl = 'https://www.sahibinden.com/skoda-octavia?pagingOffset=20&a4_max=300000';
+
+const searchHtml = '''
+<!DOCTYPE html><html><head><title>Skoda Octavia Fiyatları</title>
+<script type="application/ld+json">
+[{"@context":"https://schema.org","@type":"Vehicle","brand":{"@type":"brand","name":"Skoda"},
+  "name":"TEMİZ AİLE ARACI","sku":"1234567890",
+  "image":{"@type":"ImageObject","contentUrl":"https://i0.shbdn.com/photos/65/53/51/x5_1234567890aaa.avif"},
+  "offers":{"@type":"Offer","price":"865000","priceCurrency":"TRY",
+            "url":"/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay"}},
+ {"@context":"https://schema.org","@type":"Vehicle","brand":{"@type":"brand","name":"Skoda"},
+  "name":"YALNIZCA YAPISAL VERİDE OLAN İLAN","sku":"1234567893",
+  "vehicleEngine":{"@type":"EngineSpecification","name":"1.0 TSI "},
+  "offers":{"@type":"Offer","price":"1250000","priceCurrency":"TRY",
+            "url":"/ilan/vasita-otomobil-skoda-yapisal-1234567893/detay"}}]
+</script></head><body>
+<table id="searchResultsTable"><tbody>
+ <tr data-id="1234567890" data-currency="TL" class="searchResultsItem ">
+  <td class="searchResultsLargeThumbnail"><a href="/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay">
+   <img class="s-image" src="https://i0.shbdn.com/photos/65/53/51/lthmb_1234567890aaa.jpg"></a></td>
+  <td class="searchResultsTagAttributeValue"> Skoda</td>
+  <td class="searchResultsTagAttributeValue"> Octavia</td>
+  <td class="searchResultsTitleValue">
+   <a class=" classifiedTitle " title="TEMİZ AİLE ARACI"
+      href="/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay"> TEMİZ AİLE ARACI</a></td>
+  <td class="searchResultsAttributeValue"> 2018</td>
+  <td class="searchResultsAttributeValue"> 240.000</td>
+  <td class="searchResultsPriceValue"><div class="classified-price-container"><span> 865.000 TL</span></div></td>
+  <td class="searchResultsDateValue"><span>01 Ocak</span><br><span>2027</span></td>
+  <td class="searchResultsLocationValue"> Tekirdağ<br>Çorlu</td>
+ </tr>
+ <tr class="searchResultsItem nativeAd classicNativeAd"><td>Reklam 99.000 TL</td></tr>
+ <tr data-id="1234567891" data-currency="TL" class="searchResultsItem ">
+  <td class="searchResultsTagAttributeValue"> Skoda</td>
+  <td class="searchResultsTitleValue">
+   <a class="classifiedTitle" href="/ilan/vasita-otomobil-skoda-ikinci-ilan-1234567891/detay"> İKİNCİ İLAN</a></td>
+  <td class="searchResultsPriceValue"><span> 1.100.000 TL</span></td>
+  <td class="searchResultsLocationValue"> İstanbul<br>Kadıköy</td>
+ </tr>
+</tbody></table></body></html>''';
+
+/// Yalnızca ilan linkleri ve çevrelerinde fiyat olan, tanınmayan bir liste düzeni.
+const genericListHtml = '''
+<html><body><ul>
+ <li class="card"><a href="/ilan/emlak-konut-kiralik-daire-2000000001/detay" title="Kiralık 2+1 daire">
+   <img src="https://i0.shbdn.com/photos/01/02/03/lthmb_2000000001abc.jpg"></a>
+   <div class="p">25.000 TL</div></li>
+ <li class="card"><a href="/ilan/emlak-konut-satilik-daire-2000000002/detay">Satılık geniş daire</a>
+   <span>4.750.000 TL</span></li>
+</ul></body></html>''';
+
+const removedHtml = '''
+<html><head><title>sahibinden.com</title></head><body>
+ <div class="error"><h2>Aradığınız ilan yayında değil.</h2></div>
+ <a href="/ilan/vasita-otomobil-baska-ilan-9999999999/detay">Benzer ilan 500.000 TL</a>
+</body></html>''';
+
+const challengeHtml = '''
+<html><head><title>Bir dakika lütfen</title></head><body>
+ <p>Devam etmek için doğrulamayı tamamlayın.</p></body></html>''';

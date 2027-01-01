@@ -1,0 +1,446 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/money.dart';
+import '../data/models.dart';
+import '../data/services.dart';
+import 'capture_page.dart';
+import 'change_timeline.dart';
+import 'price_chart.dart';
+import 'widgets.dart';
+
+class _ListingData {
+  _ListingData(this.listing, this.photos, this.changes, this.prices);
+
+  final Listing listing;
+  final List<PhotoRow> photos;
+  final List<ChangeRecord> changes;
+  final List<PricePoint> prices;
+}
+
+/// Bir ilanın kayıtlı son hali ve geçmişi.
+class ListingPage extends StatefulWidget {
+  const ListingPage({super.key, required this.listingId});
+
+  final String listingId;
+
+  @override
+  State<ListingPage> createState() => _ListingPageState();
+}
+
+class _ListingPageState extends State<ListingPage> {
+  final _services = Services.instance;
+  _ListingData? _data;
+  bool _missing = false;
+  int _loadSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _services.revision.addListener(_load);
+    _services.photos.downloading.addListener(_onDownloadingChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _services.revision.removeListener(_load);
+    _services.photos.downloading.removeListener(_onDownloadingChanged);
+    super.dispose();
+  }
+
+  void _onDownloadingChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _load() async {
+    final seq = ++_loadSeq;
+    final repo = _services.repo;
+    final id = widget.listingId;
+    final listing = await repo.getListing(id);
+    if (listing == null) {
+      if (mounted && seq == _loadSeq) setState(() => _missing = true);
+      return;
+    }
+    final data = _ListingData(
+      listing,
+      await repo.photosFor(id),
+      await repo.changesFor(id),
+      await repo.priceHistory(id),
+    );
+    if (!mounted || seq != _loadSeq) return;
+    setState(() => _data = data);
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _refresh(Listing listing) {
+    final uri = listing.url == null ? null : Uri.tryParse(listing.url!);
+    if (uri == null) {
+      _toast('Bu ilanın linki kayıtlı değil.');
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CapturePage(initialUrl: uri)));
+  }
+
+  Future<void> _downloadPhotos() async {
+    final failed = await _services.photos.downloadPhotos(widget.listingId);
+    if (!mounted) return;
+    _toast(failed == 0 ? 'Fotoğraflar telefonda.' : '$failed fotoğraf indirilemedi.');
+  }
+
+  Future<void> _toggleStatus(Listing listing) async {
+    final next = listing.isRemoved ? ListingStatus.active : ListingStatus.removed;
+    await _services.repo.setStatus(listing.id, next);
+  }
+
+  Future<void> _delete(Listing listing) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('İlan silinsin mi?'),
+        content: const Text(
+          'Bu ilanın kayıtlı tüm bilgileri, fiyat geçmişi ve indirilen fotoğrafları '
+          'telefondan kalıcı olarak silinir. Bu işlem geri alınamaz.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _services.repo.deleteListing(listing.id);
+    await _services.storage.deleteListingFiles(listing.id);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    if (_missing) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const EmptyState(
+          icon: Icons.search_off,
+          title: 'İlan bulunamadı',
+          message: 'Bu ilan takip listesinden silinmiş.',
+        ),
+      );
+    }
+    if (data == null) {
+      return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+    }
+    final listing = data.listing;
+    final downloading = _services.photos.downloading.value.contains(listing.id);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('İlan ${listing.id}'),
+        actions: [
+          IconButton(
+            tooltip: 'Güncelle (sayfayı aç)',
+            icon: const Icon(Icons.sync),
+            onPressed: () => _refresh(listing),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (value) async {
+              switch (value) {
+                case 'copy':
+                  await Clipboard.setData(ClipboardData(text: listing.url ?? listing.id));
+                  if (mounted) _toast('Link kopyalandı.');
+                case 'photos':
+                  await _downloadPhotos();
+                case 'status':
+                  await _toggleStatus(listing);
+                case 'delete':
+                  await _delete(listing);
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'copy', child: Text('Linki kopyala')),
+              const PopupMenuItem(value: 'photos', child: Text('Eksik fotoğrafları indir')),
+              PopupMenuItem(
+                value: 'status',
+                child: Text(listing.isRemoved ? 'Yayında olarak işaretle' : 'Kaldırıldı olarak işaretle'),
+              ),
+              const PopupMenuItem(value: 'delete', child: Text('İlanı sil')),
+            ],
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          _PhotoStrip(photos: data.photos, fallbackUrl: listing.thumbUrl, fallbackPath: listing.thumbPath),
+          if (downloading) const LinearProgressIndicator(minHeight: 2),
+          _Header(listing: listing),
+          if (!listing.hasDetail) _DetailHint(onOpen: () => _refresh(listing)),
+          if (data.prices.length > 1) ...[
+            const _SectionTitle('Fiyat geçmişi'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 20, 0),
+              child: PriceChart(points: data.prices, until: listing.lastSeen, currency: listing.currency),
+            ),
+          ],
+          const _SectionTitle('Değişiklikler'),
+          if (data.changes.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'Henüz değişiklik kaydedilmedi. İlanı yeniden paylaştığında ya da '
+                '"Güncelle"ye bastığında farklar burada görünür.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            )
+          else
+            ChangeTimeline(changes: data.changes),
+          if (listing.attributes.isNotEmpty) ...[
+            const _SectionTitle('Özellikler'),
+            _AttributeTable(attributes: listing.attributes),
+          ],
+          if (listing.description != null) ...[
+            const _SectionTitle('Açıklama'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SelectableText(listing.description!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.listing});
+
+  final Listing listing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final first = listing.firstPrice;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(listing.displayTitle, style: theme.textTheme.titleLarge),
+          if (listing.summary != null) ...[
+            const SizedBox(height: 2),
+            Text(listing.summary!, style: theme.textTheme.bodyMedium),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                formatPrice(listing.price, listing.currency),
+                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 8),
+              PriceDelta(listing: listing, style: theme.textTheme.titleSmall),
+              const Spacer(),
+              if (listing.isRemoved) const RemovedChip(),
+            ],
+          ),
+          if (first != null && listing.price != null && first != listing.price)
+            Text('İlk görülen fiyat: ${formatPrice(first, listing.currency)}', style: muted),
+          const SizedBox(height: 8),
+          if (listing.location != null) Text(listing.location!, style: muted),
+          if (listing.category != null) Text(listing.category!, style: muted),
+          Text(
+            'İlk kayıt ${formatDateTime(listing.firstSeen)} · son görülme ${formatDateTime(listing.lastSeen)}',
+            style: muted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailHint extends StatelessWidget {
+  const _DetailHint({required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Material(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Bu ilan arama listesinden kaydedildi; yalnızca fiyatı ve başlığı izleniyor. '
+                  'Açıklama, özellikler ve fotoğraflar için ilan sayfasını bir kez aç.',
+                  style: TextStyle(color: scheme.onSecondaryContainer),
+                ),
+              ),
+              TextButton(onPressed: onOpen, child: const Text('Aç')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 8),
+        child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+      );
+}
+
+class _AttributeTable extends StatelessWidget {
+  const _AttributeTable({required this.attributes});
+
+  final Map<String, String> attributes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(2), 1: FlexColumnWidth(3)},
+        children: [
+          for (final e in attributes.entries)
+            TableRow(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Text(
+                    e.key,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Text(e.value, style: theme.textTheme.bodyMedium),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhotoStrip extends StatefulWidget {
+  const _PhotoStrip({required this.photos, this.fallbackUrl, this.fallbackPath});
+
+  final List<PhotoRow> photos;
+  final String? fallbackUrl;
+  final String? fallbackPath;
+
+  @override
+  State<_PhotoStrip> createState() => _PhotoStripState();
+}
+
+class _PhotoStripState extends State<_PhotoStrip> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.photos;
+    if (photos.isEmpty) {
+      if (widget.fallbackUrl == null && widget.fallbackPath == null) return const SizedBox.shrink();
+      return AspectRatio(
+        aspectRatio: 4 / 3,
+        child: StoredImage(localPath: widget.fallbackPath, networkUrl: widget.fallbackUrl),
+      );
+    }
+    final index = _index.clamp(0, photos.length - 1);
+    final current = photos[index];
+    return AspectRatio(
+      aspectRatio: 4 / 3,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            itemCount: photos.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) => GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => _PhotoViewer(photos: photos, initialIndex: i)),
+              ),
+              child: StoredImage(localPath: photos[i].localPath, networkUrl: photos[i].mediumUrl),
+            ),
+          ),
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: _Badge('${index + 1} / ${photos.length}'),
+          ),
+          if (current.removedAt != null)
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: _Badge('İlandan çıkarıldı · ${formatDate(current.removedAt!)}'),
+            )
+          else if (current.localPath == null)
+            const Positioned(left: 8, bottom: 8, child: _Badge('Henüz indirilmedi')),
+        ],
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+        child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 12)),
+      );
+}
+
+class _PhotoViewer extends StatelessWidget {
+  const _PhotoViewer({required this.photos, required this.initialIndex});
+
+  final List<PhotoRow> photos;
+  final int initialIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+      body: PageView.builder(
+        controller: PageController(initialPage: initialIndex),
+        itemCount: photos.length,
+        itemBuilder: (context, i) => InteractiveViewer(
+          maxScale: 5,
+          child: StoredImage(
+            localPath: photos[i].localPath,
+            networkUrl: photos[i].fullUrl,
+            fit: BoxFit.contain,
+          ),
+        ),
+      ),
+    );
+  }
+}
