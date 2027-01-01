@@ -403,7 +403,7 @@ class _CapturePageState extends State<CapturePage> {
                         ),
                       ),
             ),
-            Expanded(child: WebViewWidget(controller: _web)),
+            Expanded(child: SafeArea(top: false, child: WebViewWidget(controller: _web))),
           ],
         ),
       ),

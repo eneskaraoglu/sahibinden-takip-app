@@ -172,7 +172,9 @@ class _ListingPageState extends State<ListingPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
+        // Açıkça padding verildiğinde ListView sistem çubuğu payını kendisi
+        // eklemez; son satır gezinme çubuğunun altında kalmasın diye eklenir.
+        padding: EdgeInsets.only(bottom: 32 + MediaQuery.paddingOf(context).bottom),
         children: [
           _PhotoStrip(photos: data.photos, fallbackUrl: listing.thumbUrl, fallbackPath: listing.thumbPath),
           if (downloading) const LinearProgressIndicator(minHeight: 2),

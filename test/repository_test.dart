@@ -179,6 +179,30 @@ void main() {
     expect((await repo.getListing('1234567890'))!.attributes['Make'], 'Skoda');
   });
 
+  test('eski kayıttaki "Fiyat" özelliği ve eksik fiyat sahte değişiklik üretmez', () async {
+    // İlk sürümün mobil sayfadan kaydettiği hal: fiyat yok, fiyat özelliklerin içinde.
+    final legacy = detail()
+      ..price = null
+      ..description = null
+      ..location = null
+      ..attributes['Fiyat'] = '865.000 TL';
+    await repo.applyCapture(legacy, now: t0);
+    expect((await repo.getListing('1234567890'))!.price, isNull);
+
+    final r = await repo.applyCapture(detail(), now: day(1));
+    expect(r.changes, isEmpty);
+    final l = (await repo.getListing('1234567890'))!;
+    expect(l.price, 865000);
+    expect(l.firstPrice, 865000);
+    expect(l.description, 'Araç temizdir.');
+    expect(l.location, 'Tekirdağ / Çorlu / Önerler Mh.');
+    expect(l.attributes.containsKey('Fiyat'), isFalse);
+
+    // Sonraki gerçek fiyat değişimi normal biçimde kaydedilir.
+    final r2 = await repo.applyCapture(detail(price: '840.000 TL'), now: day(2));
+    expect(r2.changes.single.field, 'price');
+  });
+
   test('kaldırıldı işaretlenir, yeniden görülürse aktife döner', () async {
     await repo.applyCapture(detail(), now: t0);
     expect(await repo.markRemoved('1234567890', now: day(2)), isTrue);

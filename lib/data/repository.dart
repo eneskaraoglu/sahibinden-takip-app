@@ -260,7 +260,9 @@ class Repository {
           // değişmiştir (örn. Türkçe yerine İngilizce sayfa): değişiklik sayılmaz.
           final comparable = old.attributes.keys.any(p.attributes.containsKey);
           if (comparable) {
-            final keys = <String>{...old.attributes.keys, ...p.attributes.keys};
+            // İlk sürüm mobil sayfadaki fiyatı "Fiyat" özelliği olarak kaydediyordu;
+            // fiyat artık ayrı izlendiği için o eski satır karşılaştırmaya girmez.
+            final keys = <String>{...old.attributes.keys, ...p.attributes.keys}..remove('Fiyat');
             for (final k in keys) {
               final a = old.attributes[k];
               final b = p.attributes[k];

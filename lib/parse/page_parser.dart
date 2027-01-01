@@ -42,7 +42,7 @@ ParsedPage parsePage(String html, String url) {
   final urlListingId = uri == null ? null : listingIdFromUri(uri);
   final hasStrongMarkers = doc.querySelector('#classifiedId') != null ||
       doc.querySelector('.classifiedPriceValue') != null ||
-      doc.querySelector('.classifiedInfoItem') != null;
+      doc.querySelector('.classifiedInfoItem, .classified-info-item') != null;
 
   if (urlListingId != null || hasStrongMarkers) {
     if (!hasStrongMarkers && urlListingId != null && _looksRemoved(doc)) {
@@ -80,11 +80,15 @@ ParsedListing? _parseDetail(
   final id = _detailId(doc, uri);
   if (id == null) return null;
 
+  // Masaüstü sayfada fiyat ayrı bir başlıkta, mobil sayfada özellik
+  // listesinin "Fiyat" satırındadır.
   Money? money = parseMoney(_firstText(doc, const [
     '.classifiedPriceValue',
     '.classifiedInfo h3',
+    '.classified-info-item dd.price',
     '[itemprop="price"]',
   ]));
+  money ??= parseMoney(doc.querySelector('#favoriteClassifiedPrice')?.attributes['value']);
   final ldProduct = _jsonLdProductFor(jsonLd, id);
   money ??= _moneyFromOffer(ldProduct?['offers']);
   if (money == null) {
@@ -97,17 +101,16 @@ ParsedListing? _parseDetail(
   if (money == null && !hasStrongMarkers) return null;
 
   final attributes = _detailAttributes(doc);
-  final title = _firstText(doc, const ['.classifiedDetailTitle h1', 'h1']) ??
+  final title = _firstText(doc, const ['.classifiedDetailTitle h1', 'h1.classified-title', 'h1']) ??
       _clean(ldProduct?['name']?.toString()) ??
       _clean(doc.querySelector('meta[property="og:title"]')?.attributes['content']);
 
   final descEl = doc.querySelector('#classifiedDescription') ??
+      doc.querySelector('#descriptionBottomSheet') ??
       doc.querySelector('[itemprop="description"]');
   final description = descEl == null ? null : _blockText(descEl);
 
-  final location = _clean(
-    (doc.querySelector('.classifiedLocation') ?? doc.querySelector('.classifiedInfo h2'))?.text,
-  );
+  final location = _detailLocation(doc);
 
   final photos = _detailPhotos(doc, rawHtml, id);
   final category = _breadcrumb(doc, jsonLd);
@@ -164,11 +167,12 @@ Map<String, String> _detailAttributes(Document doc) {
     final value = _clean(v);
     if (key == null || value == null) return;
     if (key.length > 60 || value.length > 200) return;
-    if (key == 'İlan No') return;
+    // İlan numarası kimliktir, fiyat ayrıca izlenir: ikisi de özellik sayılmaz.
+    if (key == 'İlan No' || key == 'Fiyat') return;
     out.putIfAbsent(key, () => value);
   }
 
-  for (final item in doc.querySelectorAll('.classifiedInfoItem')) {
+  for (final item in doc.querySelectorAll('.classifiedInfoItem, .classified-info-item')) {
     add(item.querySelector('dt')?.text, item.querySelector('dd')?.text);
   }
   if (out.isEmpty) {
@@ -215,6 +219,27 @@ List<PhotoRef> _detailPhotos(Document doc, String rawHtml, String id) {
   return out;
 }
 
+const _homeNames = {'Anasayfa', 'Ana Sayfa'};
+
+/// Konumu "İl / İlçe / Mahalle" biçiminde okur.
+String? _detailLocation(Document doc) {
+  final direct = _clean(
+    (doc.querySelector('.classifiedLocation') ?? doc.querySelector('.classifiedInfo h2'))?.text,
+  );
+  if (direct != null) return direct;
+
+  // Mobil sayfa: adres, her parçası ayrı link olan bir satırdır.
+  final parts = doc
+      .querySelectorAll('a[track-label^="Adres Breadcrumb"]')
+      .map((a) => _clean(a.text))
+      .whereType<String>()
+      .toList();
+  if (parts.isNotEmpty) return parts.join(' / ');
+
+  final compact = _clean(doc.querySelector('.classified-location')?.text);
+  return compact?.replaceAll(', ', ' / ');
+}
+
 String? _breadcrumb(Document doc, List<Map<String, dynamic>> jsonLd) {
   for (final node in jsonLd) {
     if (node['@type'] != 'BreadcrumbList') continue;
@@ -224,14 +249,14 @@ String? _breadcrumb(Document doc, List<Map<String, dynamic>> jsonLd) {
     for (final it in items) {
       if (it is! Map) continue;
       final name = _clean((it['name'] ?? (it['item'] is Map ? it['item']['name'] : null))?.toString());
-      if (name != null && name != 'Anasayfa') names.add(name);
+      if (name != null && !_homeNames.contains(name)) names.add(name);
     }
     if (names.isNotEmpty) return names.join(' > ');
   }
   final links = doc.querySelectorAll('.classifiedBreadCrumb a, .breadcrumb a');
   final names = [
     for (final a in links)
-      if (_clean(a.text) != null && _clean(a.text) != 'Anasayfa') _clean(a.text)!,
+      if (_clean(a.text) != null && !_homeNames.contains(_clean(a.text))) _clean(a.text)!,
   ];
   return names.isEmpty ? null : names.join(' > ');
 }
@@ -240,7 +265,11 @@ String? _breadcrumb(Document doc, List<Map<String, dynamic>> jsonLd) {
 String? summarizeAttributes(Map<String, String> attrs, String? category) {
   if (attrs.isEmpty) return null;
   final parts = <String>[];
-  final name = [attrs['Marka'], attrs['Seri'], attrs['Model']].whereType<String>().join(' ');
+  // Model çoğu zaman seri adını da içerir ("A3" + "A3 Sportback"): tekrar etmesin.
+  final series = attrs['Seri'];
+  final model = attrs['Model'];
+  final showSeries = series != null && !(model?.startsWith(series) ?? false);
+  final name = [attrs['Marka'], if (showSeries) series, model].whereType<String>().join(' ');
   if (name.isNotEmpty) parts.add(name);
   if (attrs['Yıl'] != null) parts.add(attrs['Yıl']!);
   if (attrs['KM'] != null) parts.add('${attrs['KM']} km');

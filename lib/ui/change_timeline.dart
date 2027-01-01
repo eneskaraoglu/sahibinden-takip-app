@@ -159,7 +159,7 @@ class _ChangeTile extends StatelessWidget {
           maxChildSize: 0.95,
           builder: (context, scroll) => ListView(
             controller: scroll,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + MediaQuery.paddingOf(context).bottom),
             children: [
               Text('Açıklama · ${formatDateTime(c.at)}', style: theme.textTheme.titleMedium),
               const SizedBox(height: 16),

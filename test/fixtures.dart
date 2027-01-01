@@ -122,3 +122,49 @@ const removedHtml = '''
 const challengeHtml = '''
 <html><head><title>Bir dakika lütfen</title></head><body>
  <p>Devam etmek için doğrulamayı tamamlayın.</p></body></html>''';
+
+/// Sitenin mobil ilan sayfası yapısı örnek alınarak hazırlanmış sayfa: fiyat
+/// özellik listesinin içindedir, açıklama ayrı bir alt sayfadadır, konum
+/// parça parça linklerden oluşur.
+const mobileDetailHtml = """
+<!DOCTYPE html><html><head><title>TEMİZ AİLE ARACI</title>
+<link rel="canonical" href="$detailUrl">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+ {"@type":"ListItem","item":"https://www.sahibinden.com/","name":"Ana Sayfa","position":1},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/kategori/vasita","name":"Vasıta","position":2},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/kategori/otomobil","name":"Otomobil","position":3}]}
+</script></head><body>
+<h1 class="classified-title">TEMİZ AİLE ARACI</h1>
+<ul class="image"><li><picture class="s-picture">
+ <source type="image/avif" srcset="https://i0.shbdn.com/photos/65/53/51/x5_1234567890aaa.avif">
+ <img class="s-image" src="https://i0.shbdn.com/photos/65/53/51/x5_1234567890aaa.jpg"></picture></li>
+ <li><img class="s-image" data-src="https://i0.shbdn.com/photos/65/53/51/x5_1234567890bbb.jpg"></li></ul>
+<div class="address">
+ <a href="/skoda/tekirdag" track-label="Adres Breadcrumb | Tekirdağ"> Tekirdağ</a> /
+ <a href="/skoda/tekirdag-corlu" track-label="Adres Breadcrumb | Çorlu"> Çorlu</a> /
+ <a href="/skoda/tekirdag-corlu-merkez" track-label="Adres Breadcrumb | Önerler Mh."> Önerler Mh.</a></div>
+<ul class="classified-tabs"><li class="info mui-btn">İlan Bilgileri</li>
+ <li class="description mui-btn">Açıklama</li></ul>
+<dl class="classified-info-list">
+ <div class="classified-info-item"><dt>Fiyat</dt>
+  <dd class="price price-with-margin"> 865.000 TL<input id="priceHistoryFlag" type="hidden" value="false">
+   <a class="price-history-icon"></a></dd>
+  <dd class="classified-info-extra">
+   <input type="hidden" id="favoriteClassifiedPrice" value=" 865.000 TL">
+   <input type="hidden" id="favoriteClassifiedCurrency" value="TL"></dd></div>
+ <div class="classified-info-item"><dt>İlan Tarihi</dt><dd>01 Ocak 2027</dd></div>
+ <div class="classified-info-item"><dt>İlan No</dt><dd class="classifiedId" id="classifiedId">1234567890</dd></div>
+ <div class="classified-info-item"><dt>Marka</dt><dd>Skoda</dd></div>
+ <div class="classified-info-item"><dt>Seri</dt><dd>Octavia</dd></div>
+ <div class="classified-info-item"><dt>Model</dt><dd>1.6 TDI Optimal</dd></div>
+ <div class="classified-info-item"><dt> Yıl</dt><dd class="">2018</dd></div>
+ <div class="classified-info-item"><dt> KM</dt><dd class="">240.000</dd></div>
+ <div class="classified-info-item"><dt> Takas</dt><dd class="">Evet</dd></div>
+</dl>
+<p class="description">Yapay zeka ile fotoğraflar hazırlanıyor.</p>
+<section><div class="bottom-sheet-dialog-content" id="descriptionBottomSheet">
+ Araç temizdir.<br><br>Takas olur.<br>Pazarlık payı vardır.</div></section>
+<div class="similar"><a href="/ilan/vasita-otomobil-baska-ilan-9999999999/detay">
+ <img src="https://i0.shbdn.com/photos/11/22/33/lthmb_9999999999zzz.jpg"> 500.000 TL</a></div>
+</body></html>""";
