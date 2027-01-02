@@ -76,6 +76,7 @@ class _ListingListState extends State<ListingList> {
     ListingFilter.all: 'Tümü',
     ListingFilter.priceChanged: 'Fiyatı değişen',
     ListingFilter.removed: 'Kaldırılan',
+    ListingFilter.missingDetail: 'Bilgisi eksik',
   };
 
   @override
@@ -541,11 +542,15 @@ class ListingTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Listeden gelmiş, sayfası henüz açılmamış ilanın başlığı kırmızıdır.
                   Text(
                     listing.displayTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: listing.hasDetail ? null : theme.colorScheme.error,
+                    ),
                   ),
                   for (final line in describeListing(listing))
                     Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: detail),

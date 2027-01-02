@@ -530,6 +530,26 @@ void main() {
     });
   });
 
+  test('bilgisi eksik filtresi yalnızca sayfası açılmamış ilanları verir', () async {
+    final searchId = await repo.getOrCreateSearch('https://www.sahibinden.com/skoda-octavia', 'Octavia');
+    await repo.applySearchCapture(
+      [
+        ParsedListing(id: '1000000001', isDetail: false, title: 'Listeden', price: 100),
+        ParsedListing(id: '1234567890', isDetail: false, title: 'TEMİZ AİLE ARACI', price: 865000),
+      ],
+      searchId: searchId,
+      now: t0,
+    );
+    Future<List<String>> missing() async =>
+        [for (final l in await repo.listListings(filter: ListingFilter.missingDetail)) l.id];
+    expect(await missing(), unorderedEquals(['1000000001', '1234567890']));
+
+    // Sayfası açılan ilan listeden çıkar.
+    await repo.applyCapture(detail(), now: day(1));
+    expect(await missing(), ['1000000001']);
+    expect(await repo.listListings(filter: ListingFilter.missingDetail, searchId: searchId), hasLength(1));
+  });
+
   test('seçilen ilanlar birlikte silinir, diğerlerine dokunulmaz', () async {
     for (final id in ['1000000001', '1000000002', '1000000003']) {
       await repo.applyCapture(ParsedListing(id: id, isDetail: true, price: 100, title: 'İlan $id'), now: t0);

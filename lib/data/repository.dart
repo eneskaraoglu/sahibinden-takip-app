@@ -124,7 +124,8 @@ Future<void> createSchema(Database db, int version) async {
   await db.execute('CREATE INDEX idx_photos_listing ON photos(listing_id, position)');
 }
 
-enum ListingFilter { all, priceChanged, removed }
+/// [missingDetail]: listeden kaydedilmiş, kendi sayfası hiç açılmamış ilanlar.
+enum ListingFilter { all, priceChanged, removed, missingDetail }
 
 enum ListingSort {
   recent('Son değişen'),
@@ -555,6 +556,8 @@ class Repository {
             '(l.site_first_price IS NOT NULL AND l.price IS NOT NULL AND l.site_first_price != l.price))');
       case ListingFilter.removed:
         where.add("l.status = '${ListingStatus.removed}'");
+      case ListingFilter.missingDetail:
+        where.add('l.has_detail = 0');
     }
     final sql = 'SELECT l.* FROM $from'
         '${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'}'
