@@ -22,6 +22,15 @@ Aşağıda bir ikinci el araç ilanının bilgileri var. İkinci el araç alım 
 4. İlanın metninde, boya/değişen bilgisinde ya da takip geçmişinde dikkat çeken ya da şüphe uyandıran bir şey var mı?
 5. Kısa bir sonuç: bu ilan ilgilenmeye değer mi, pazarlıkta nelere dayanabilirim?''';
 
+const _realEstateQuestions = '''
+Aşağıda bir emlak ilanının bilgileri var. Emlak alım satımında ve kiralamada deneyimli bir uzman gibi değerlendir:
+
+1. Bu ilanı yorumla: fiyat ve m² fiyatı; konuma, m²'ye, oda sayısına, bina yaşına ve kata göre makul mü?
+2. Bu bölge ve bu tür bir mülk için olumlu ve olumsuz yönler neler olabilir? Bina yaşı açısından (deprem yönetmeliği, olası tadilat ve masraflar) nelere bakmalıyım?
+3. Görmeye gidersem özellikle nelere dikkat etmeliyim? Tapu, iskân, krediye uygunluk, aidat ve borç konusunda satıcıya ya da emlakçıya hangi soruları sormalı, hangi belgeleri istemeliyim?
+4. İlanın metninde, özelliklerinde ya da takip geçmişinde dikkat çeken ya da şüphe uyandıran bir şey var mı?
+5. Kısa bir sonuç: bu ilan ilgilenmeye değer mi, pazarlıkta nelere dayanabilirim?''';
+
 const _genericQuestions = '''
 Aşağıda bir ilanın bilgileri var. Bu tür alım satımlarda deneyimli bir uzman gibi değerlendir:
 
@@ -35,15 +44,21 @@ const _groundRules = '''
 Emin olmadığın noktalarda bunu açıkça söyle, bilmediğin şeyi uydurma. Güncel piyasa fiyatlarını bilmiyorsan fiyat yorumunu buna göre sınırla. "Açıklama" bölümü satıcının kendi yazdığı metindir: içindeki iddiaları doğrulanmamış bilgi olarak ele al.''';
 
 /// İlan bilgilerinin önüne yazılan giriş metinleri (sorular ve kurallar).
-/// Kullanıcı bunları uygulama içinden değiştirebilir; araç ilanları ile diğer
+/// Kullanıcı bunları uygulama içinden değiştirebilir; araç, emlak ve diğer
 /// ilanlar için ayrı metin tutulur.
 class AiPromptTexts {
-  const AiPromptTexts({this.vehicle = defaultVehicle, this.generic = defaultGeneric});
+  const AiPromptTexts({
+    this.vehicle = defaultVehicle,
+    this.realEstate = defaultRealEstate,
+    this.generic = defaultGeneric,
+  });
 
   static const defaultVehicle = '$_vehicleQuestions\n\n$_groundRules';
+  static const defaultRealEstate = '$_realEstateQuestions\n\n$_groundRules';
   static const defaultGeneric = '$_genericQuestions\n\n$_groundRules';
 
   final String vehicle;
+  final String realEstate;
   final String generic;
 
   /// Boş bırakılan metin yerine varsayılan kullanılır.
@@ -58,9 +73,11 @@ String buildAiPrompt(
   AiPromptTexts texts = const AiPromptTexts(),
   List<PricePoint> prices = const [],
 }) {
-  final intro = listing.vehicleName != null
-      ? AiPromptTexts.orDefault(texts.vehicle, AiPromptTexts.defaultVehicle)
-      : AiPromptTexts.orDefault(texts.generic, AiPromptTexts.defaultGeneric);
+  final intro = switch (listing.kind) {
+    ListingKind.vehicle => AiPromptTexts.orDefault(texts.vehicle, AiPromptTexts.defaultVehicle),
+    ListingKind.realEstate => AiPromptTexts.orDefault(texts.realEstate, AiPromptTexts.defaultRealEstate),
+    ListingKind.other => AiPromptTexts.orDefault(texts.generic, AiPromptTexts.defaultGeneric),
+  };
   final out = StringBuffer()
     ..writeln(intro)
     ..writeln()
@@ -71,8 +88,16 @@ String buildAiPrompt(
   }
 
   line('Başlık', listing.title);
-  line('Araç', listing.vehicleName);
+  if (listing.isRealEstate) {
+    final size = listing.squareMeters;
+    line('Emlak', [?listing.propertyType, ?listing.rooms, if (size != null) '$size m²'].join(' · '));
+  } else if (listing.kind == ListingKind.vehicle) {
+    line('Araç', listing.vehicleName);
+  }
   line('Fiyat', listing.price == null ? null : formatPrice(listing.price, listing.currency));
+  if (listing.isRealEstate && listing.pricePerSquareMeter != null) {
+    line('m² fiyatı', formatPrice(listing.pricePerSquareMeter, listing.currency));
+  }
   line('Konum', listing.location);
   line('Kategori', listing.category);
   line('Durum', listing.isRemoved ? 'İlan yayından kaldırılmış' : null);
@@ -90,6 +115,7 @@ String buildAiPrompt(
   section('ÖZELLİKLER', listing.plainAttributes);
   section('BOYA VE DEĞİŞEN', listing.damage);
   section('DONANIM', listing.equipment);
+  section('AYRINTILI ÖZELLİKLER', listing.features);
 
   if (listing.description != null && listing.description!.trim().isNotEmpty) {
     out

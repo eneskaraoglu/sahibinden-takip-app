@@ -441,6 +441,95 @@ void main() {
     expect(groups.last.listings.single.id, '1000000006');
   });
 
+  group('emlak', () {
+    Future<void> home(String id, String place, int price, String m2, {String rooms = '3+1'}) => repo.applyCapture(
+          ParsedListing(
+            id: id,
+            isDetail: true,
+            title: 'Daire $id',
+            price: price,
+            location: place,
+            category: 'Emlak > Konut > Satılık > Daire',
+            attributes: {'Emlak Tipi': 'Satılık Daire', 'm² (Brüt)': m2, 'Oda Sayısı': rooms},
+          ),
+          now: day(int.parse(id.substring(9))),
+        );
+
+    test('ilan bilgileri: tür, m², m² fiyatı, ilçe', () async {
+      await repo.applyCapture(parsePage(homeDetail(), homeDetailUrl).detail!, now: t0);
+      final l = (await repo.getListing('1357895494'))!;
+      expect(l.kind, ListingKind.realEstate);
+      expect(l.propertyType, 'Satılık Daire');
+      expect((l.rooms, l.squareMeters, l.pricePerSquareMeter), ('3+1', 110, 54545));
+      expect(l.district, 'Ankara / Çankaya');
+      expect(l.features.keys, ['Cephe', 'Ulaşım']);
+      expect(l.equipment, isEmpty);
+      expect(l.vehicleName, isNull);
+
+      // Özellik grubundaki değişiklik izlenir.
+      final r = await repo.applyCapture(parsePage(homeDetail(facade: 'Batı, Kuzey'), homeDetailUrl).detail!, now: day(1));
+      expect(r.changes.map((c) => c.field), ['attr:Özellik · Cephe']);
+    });
+
+    test('emlak ve araç listeleri ayrılır', () async {
+      await home('1000000001', 'Ankara / Çankaya / Tınaztepe Mh.', 6000000, '110');
+      await repo.applyCapture(detail(), now: t0); // araç
+      await repo.applyCapture(ParsedListing(id: '1000000009', isDetail: false, price: 5), now: t0); // türü bilinmiyor
+
+      expect([for (final l in await repo.listListings(realEstate: true)) l.id], ['1000000001']);
+      expect({for (final l in await repo.listListings(realEstate: false)) l.id}, {'1234567890', '1000000009'});
+      expect(await repo.listListings(), hasLength(3));
+    });
+
+    test('ilçeye göre gruplar, m² fiyatına ve m²ye göre sıralar', () async {
+      await home('1000000001', 'Ankara / Çankaya / Tınaztepe Mh.', 6000000, '100');
+      await home('1000000002', 'Ankara / Çankaya / Ayrancı Mh.', 9000000, '120');
+      await home('1000000003', 'Ankara / Etimesgut / Şeker Mh.', 4000000, '160');
+      await home('1000000004', 'Ankara / Çankaya / Çayyolu Mh.', 3000000, '1.250'); // arsa gibi büyük
+
+      final groups = groupListings(await repo.listListings(realEstate: true), byDistrict: true);
+      expect([for (final g in groups) g.name], ['Ankara / Çankaya', 'Ankara / Etimesgut']);
+      final cankaya = groups.first;
+      expect([for (final l in cankaya.listings) l.id.substring(9)], ['4', '1', '2']);
+      expect((cankaya.minPrice, cankaya.maxPrice, cankaya.averagePrice), (3000000, 9000000, 6000000));
+      // (2.400 + 60.000 + 75.000) / 3
+      expect(cankaya.averagePricePerM2, 45800);
+
+      Future<List<String>> ids(ListingSort sort) async =>
+          [for (final l in await repo.listListings(realEstate: true, sort: sort)) l.id.substring(9)];
+      expect(await ids(ListingSort.m2PriceAsc), ['4', '3', '1', '2']);
+      expect(await ids(ListingSort.m2Desc), ['4', '3', '2', '1']);
+      expect(await ids(ListingSort.m2Asc), ['1', '2', '3', '4']);
+      expect((await ids(ListingSort.district)).last, '3');
+
+      expect(ListingSort.forKind(realEstate: true), contains(ListingSort.district));
+      expect(ListingSort.forKind(realEstate: true), isNot(contains(ListingSort.kmAsc)));
+      expect(ListingSort.forKind(realEstate: false), isNot(contains(ListingSort.district)));
+    });
+
+    test('eski okuyucunun "Donanım" adıyla sakladığı emlak grupları değişiklik üretmez', () async {
+      final old = parsePage(homeDetail(), homeDetailUrl).detail!;
+      // Eski kayıt: gruplar araçlardaki ön ekle, boş gruplar dahil.
+      final legacy = {
+        for (final e in old.attributes.entries)
+          e.key.replaceFirst(AttributeGroup.features, AttributeGroup.equipment): e.value,
+        'Donanım · Konut Tipi': 'Belirtilmemiş',
+      };
+      await repo.applyCapture(
+        ParsedListing(id: old.id, isDetail: true, title: old.title, price: old.price, category: old.category, attributes: legacy),
+        now: t0,
+      );
+      await db.update('listings', {'detail_version': 2});
+
+      final r = await repo.applyCapture(parsePage(homeDetail(), homeDetailUrl).detail!, now: day(1));
+      expect(r.changes, isEmpty);
+      final l = (await repo.getListing(old.id))!;
+      expect(l.detailVersion, detailParserVersion);
+      expect(l.features.keys, ['Cephe', 'Ulaşım']);
+      expect(l.equipment, isEmpty);
+    });
+  });
+
   test('seçilen ilanlar birlikte silinir, diğerlerine dokunulmaz', () async {
     for (final id in ['1000000001', '1000000002', '1000000003']) {
       await repo.applyCapture(ParsedListing(id: id, isDetail: true, price: 100, title: 'İlan $id'), now: t0);

@@ -141,6 +141,46 @@ class Listing {
     return name.isEmpty ? null : name;
   }
 
+  /// İlanın türü: kategori yolundan, o yoksa özelliklerden anlaşılır.
+  ListingKind get kind {
+    if (category != null) return kindOfCategory(category);
+    // Kategorisi kaydedilmemiş eski ilanlar.
+    if (attributes.containsKey('Emlak Tipi') || attributes.containsKey('Oda Sayısı')) return ListingKind.realEstate;
+    return attributes.containsKey('Marka') ? ListingKind.vehicle : ListingKind.other;
+  }
+
+  bool get isRealEstate => kind == ListingKind.realEstate;
+
+  // ---- emlak
+
+  /// "Satılık Daire", "Kiralık Dükkan" ...
+  String? get propertyType => attributes['Emlak Tipi'] ?? propertyTypeFromCategory(category);
+
+  /// "3+1" gibi.
+  String? get rooms => attributes['Oda Sayısı'];
+
+  /// Brüt m²; yoksa arsalardaki "m²" ya da net m².
+  int? get squareMeters {
+    final text = attributes['m² (Brüt)'] ?? attributes['m²'] ?? attributes['m² (Net)'];
+    final digits = text?.replaceAll(RegExp(r'\D'), '') ?? '';
+    return digits.isEmpty ? null : int.tryParse(digits);
+  }
+
+  int? get pricePerSquareMeter {
+    final size = squareMeters;
+    return price == null || size == null || size == 0 ? null : (price! / size).round();
+  }
+
+  /// İl ve ilçe ("Ankara / Çankaya"): emlak ilanları bununla gruplanır.
+  String? get district {
+    final parts = location?.split(' / ') ?? const <String>[];
+    return parts.isEmpty ? null : parts.take(2).join(' / ');
+  }
+
+  Map<String, String> get features => AttributeGroup.of(attributes, AttributeGroup.features);
+
+  // ---- araç
+
   int? get year => int.tryParse(attributes['Yıl']?.trim() ?? '');
 
   int? get km {

@@ -175,12 +175,22 @@ class _HomePageState extends State<HomePage> {
                 index: _tab,
                 children: [
                   const ListingList(
+                    realEstate: false,
                     emptyState: EmptyState(
                       icon: Icons.bookmark_add_outlined,
                       title: 'Henüz takipte ilan yok',
                       message: 'Sahibinden uygulamasında bir ilanda ya da arama sonucunda '
                           '"Paylaş"a basıp İlan Takip\'i seç.\n\n'
                           'Ya da aşağıdaki "Link ekle" ile linki yapıştır.',
+                    ),
+                  ),
+                  const ListingList(
+                    realEstate: true,
+                    emptyState: EmptyState(
+                      icon: Icons.home_work_outlined,
+                      title: 'Henüz takipte emlak ilanı yok',
+                      message: 'Sahibinden uygulamasında bir ev, arsa ya da iş yeri ilanında '
+                          '(ya da arama sonucunda) "Paylaş"a basıp İlan Takip\'i seç.',
                     ),
                   ),
                   const _SearchesTab(),
@@ -197,7 +207,7 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ),
-      floatingActionButton: _tab == 2
+      floatingActionButton: _tab == 3
           ? null
           : FloatingActionButton.extended(
               onPressed: _addLink,
@@ -211,7 +221,12 @@ class _HomePageState extends State<HomePage> {
           NavigationDestination(
             icon: Icon(Icons.directions_car_outlined),
             selectedIcon: Icon(Icons.directions_car),
-            label: 'İlanlar',
+            label: 'Araç',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Emlak',
           ),
           NavigationDestination(
             icon: Icon(Icons.manage_search_outlined),

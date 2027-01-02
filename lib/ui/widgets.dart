@@ -19,7 +19,23 @@ String formatShortDate(DateTime d) =>
 /// İlanın ne olduğunu anlatan kısa satırlar. Araçta ilk satır marka ve model,
 /// ikinci satır yıl ve km'dir; araç değilse (ya da ilan yalnızca arama
 /// listesinden kaydedildiyse) eldeki özet tek satır olarak döner.
+///
+/// Emlakta ilk satır ilanın türü ("Satılık Daire"), ikinci satır oda sayısı,
+/// m², bina yaşı ve kattır.
 List<String> describeListing(Listing listing) {
+  if (listing.isRealEstate) {
+    final size = listing.squareMeters;
+    final age = listing.attributes['Bina Yaşı'];
+    final floor = listing.attributes['Bulunduğu Kat'];
+    final second = [
+      ?listing.rooms,
+      if (size != null) '$size m²',
+      if (age != null) 'bina yaşı $age',
+      if (floor != null) int.tryParse(floor) == null ? floor : '$floor. kat',
+    ].join(' · ');
+    final lines = [?listing.propertyType, if (second.isNotEmpty) second];
+    return lines.isEmpty ? [?listing.summary] : lines;
+  }
   final name = listing.vehicleName;
   if (name == null) return [?listing.summary];
   final year = listing.attributes['Yıl'];

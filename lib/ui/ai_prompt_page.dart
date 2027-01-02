@@ -16,24 +16,34 @@ class AiPromptPage extends StatefulWidget {
 }
 
 class _AiPromptPageState extends State<AiPromptPage> {
-  final _vehicle = TextEditingController();
-  final _generic = TextEditingController();
+  // Sıra: araç, emlak, diğer.
+  static const _labels = ['Araç', 'Emlak', 'Diğer'];
+  static const _defaults = [
+    AiPromptTexts.defaultVehicle,
+    AiPromptTexts.defaultRealEstate,
+    AiPromptTexts.defaultGeneric,
+  ];
+  final _controllers = [TextEditingController(), TextEditingController(), TextEditingController()];
   AiPromptTexts? _saved;
-  bool _vehicleTab = true;
+  int _tab = 0;
+
+  static List<String> _values(AiPromptTexts texts) => [texts.vehicle, texts.realEstate, texts.generic];
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _vehicle.addListener(_changed);
-    _generic.addListener(_changed);
+    for (final controller in _controllers) {
+      controller.addListener(_changed);
+    }
     _load();
   }
 
   @override
   void dispose() {
-    _vehicle.dispose();
-    _generic.dispose();
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -42,27 +52,38 @@ class _AiPromptPageState extends State<AiPromptPage> {
   Future<void> _load() async {
     final texts = await Services.instance.aiPrompts.load();
     if (!mounted) return;
-    _vehicle.text = texts.vehicle;
-    _generic.text = texts.generic;
+    final values = _values(texts);
+    for (var i = 0; i < _controllers.length; i++) {
+      _controllers[i].text = values[i];
+    }
     setState(() => _saved = texts);
   }
 
-  bool get _dirty =>
-      _saved != null && (_vehicle.text.trim() != _saved!.vehicle || _generic.text.trim() != _saved!.generic);
+  bool get _dirty {
+    if (_saved == null) return false;
+    final values = _values(_saved!);
+    return [for (var i = 0; i < _controllers.length; i++) i].any((i) => _controllers[i].text.trim() != values[i]);
+  }
 
-  TextEditingController get _current => _vehicleTab ? _vehicle : _generic;
-  String get _currentDefault => _vehicleTab ? AiPromptTexts.defaultVehicle : AiPromptTexts.defaultGeneric;
+  TextEditingController get _current => _controllers[_tab];
+  String get _currentDefault => _defaults[_tab];
 
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
       final store = Services.instance.aiPrompts;
-      await store.save(AiPromptTexts(vehicle: _vehicle.text, generic: _generic.text));
+      await store.save(AiPromptTexts(
+        vehicle: _controllers[0].text,
+        realEstate: _controllers[1].text,
+        generic: _controllers[2].text,
+      ));
       final texts = await store.load();
       if (!mounted) return;
       // Boş bırakılan metin varsayılana döner; alanlar kaydedilen hali göstersin.
-      if (_vehicle.text.trim() != texts.vehicle) _vehicle.text = texts.vehicle;
-      if (_generic.text.trim() != texts.generic) _generic.text = texts.generic;
+      final values = _values(texts);
+      for (var i = 0; i < _controllers.length; i++) {
+        if (_controllers[i].text.trim() != values[i]) _controllers[i].text = values[i];
+      }
       setState(() => _saved = texts);
       _toast('Sorular kaydedildi.');
     } catch (e) {
@@ -129,18 +150,17 @@ class _AiPromptPageState extends State<AiPromptPage> {
                     style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 16),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('Araç ilanları')),
-                      ButtonSegment(value: false, label: Text('Diğer ilanlar')),
+                  SegmentedButton<int>(
+                    segments: [
+                      for (var i = 0; i < _labels.length; i++) ButtonSegment(value: i, label: Text(_labels[i])),
                     ],
-                    selected: {_vehicleTab},
+                    selected: {_tab},
                     showSelectedIcon: false,
-                    onSelectionChanged: (s) => setState(() => _vehicleTab = s.first),
+                    onSelectionChanged: (s) => setState(() => _tab = s.first),
                   ),
                   const SizedBox(height: 16),
                   TextField(
-                    key: ValueKey(_vehicleTab),
+                    key: ValueKey(_tab),
                     controller: _current,
                     minLines: 12,
                     maxLines: null,
@@ -150,7 +170,7 @@ class _AiPromptPageState extends State<AiPromptPage> {
                     decoration: InputDecoration(
                       border: const OutlineInputBorder(),
                       alignLabelWithHint: true,
-                      labelText: _vehicleTab ? 'Araç ilanları için sorular' : 'Diğer ilanlar için sorular',
+                      labelText: '${_labels[_tab]} ilanları için sorular',
                       helperText: 'Boş bırakırsan hazır metin kullanılır.',
                     ),
                   ),

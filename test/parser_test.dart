@@ -309,6 +309,56 @@ void main() {
     expect(item.summary, 'Chery Tiggo 7 Pro 1.6 T-GDI · 2023 · 75.000 km');
   });
 
+  group('emlak', () {
+    test('ilan sayfasından özellikleri ve özellik gruplarını okur', () {
+      final page = parsePage(homeDetail(), homeDetailUrl);
+      expect(page.kind, PageKind.detail);
+      final d = page.detail!;
+      expect(d.id, '1357895494');
+      expect(d.title, 'FERAH 3+1 DAİRE');
+      expect(d.price, 6000000);
+      expect(d.location, 'Ankara / Çankaya / Tınaztepe Mh.');
+      expect(d.category, 'Emlak > Konut > Satılık > Daire');
+      expect(kindOfCategory(d.category), ListingKind.realEstate);
+      expect(d.isFavorite, isFalse);
+      expect(d.description, 'Masrafsız, ferah daire.');
+      expect(d.attributes['Emlak Tipi'], 'Satılık Daire');
+      expect(d.attributes['m² (Brüt)'], '110');
+      expect(d.attributes['Oda Sayısı'], '3+1');
+      expect(d.attributes['Bina Yaşı'], '26-30 arası');
+      // Gruplar araçlardaki "Donanım" yerine emlak ön ekiyle saklanır; boş gruplar alınmaz.
+      expect(AttributeGroup.of(d.attributes, AttributeGroup.features), {
+        'Cephe': 'Batı, Doğu, Güney',
+        'Ulaşım': 'Anayol, Metro, Otobüs Durağı',
+      });
+      expect(AttributeGroup.of(d.attributes, AttributeGroup.equipment), isEmpty);
+      expect(d.summary, 'Satılık Daire · 3+1 · 110 m²');
+    });
+
+    test('arama listesinden oda sayısı, m² ve fotoğraf okunur', () {
+      final page = parsePage(homeSearchHtml, 'https://www.sahibinden.com/satilik-daire/ankara-cankaya');
+      final item = page.items.single;
+      expect(item.id, '1357895494');
+      expect(item.title, 'FERAH 3+1 DAİRE');
+      expect(item.price, 6000000);
+      expect(item.location, 'Ankara / Çankaya');
+      expect(item.category, 'Emlak > Konut > Satılık > Daire');
+      expect(item.attributes, {'Emlak Tipi': 'Satılık Daire', 'Oda Sayısı': '3+1', 'm² (Brüt)': '110'});
+      expect(item.summary, 'Satılık Daire · 3+1 · 110 m²');
+      expect(item.thumbUrl, contains('1357895494shz'));
+    });
+
+    test('kategori yolundan ilan türü çıkarılır', () {
+      expect(propertyTypeFromCategory('Emlak > Konut > Kiralık > Daire'), 'Kiralık Daire');
+      expect(propertyTypeFromCategory('Emlak > Arsa > Satılık'), 'Satılık Arsa');
+      expect(propertyTypeFromCategory('Emlak > Konut'), isNull);
+      expect(propertyTypeFromCategory('Vasıta > Otomobil > Audi > A3'), isNull);
+      expect(kindOfCategory('Vasıta > Otomobil'), ListingKind.vehicle);
+      expect(kindOfCategory('İkinci El ve Sıfır Alışveriş > Bilgisayar'), ListingKind.other);
+      expect(kindOfCategory(null), ListingKind.other);
+    });
+  });
+
   test('paylaşılan favori listesinden başlığı, fiyatı, marka ve modeli okur', () {
     final page = parsePage(
       favoriteListHtml,

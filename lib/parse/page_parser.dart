@@ -176,6 +176,9 @@ ParsedListing? _parseDetail(
 
   final photos = _detailPhotos(doc, rawHtml, id);
   final category = _breadcrumb(doc, jsonLd);
+  if (kindOfCategory(category) == ListingKind.realEstate || attributes.containsKey('Emlak Tipi')) {
+    _asRealEstateFeatures(attributes);
+  }
 
   final canonical = doc.querySelector('link[rel="canonical"]')?.attributes['href'] ??
       doc.querySelector('meta[property="og:url"]')?.attributes['content'];
@@ -270,6 +273,18 @@ Map<String, String> _detailAttributes(Document doc) {
   }
   out.addAll(_groupedAttributes(doc));
   return out;
+}
+
+/// Emlak ilanlarında sayfadaki özellik grupları (Cephe, İç Özellikler, Muhit
+/// ...) araçlardaki donanım gruplarıyla aynı yapıdadır; ayrı bir ön ekle
+/// saklanır. Doldurulmamış ("Belirtilmemiş") gruplar alınmaz.
+void _asRealEstateFeatures(Map<String, String> attributes) {
+  final keys = attributes.keys.where((k) => k.startsWith(AttributeGroup.equipment)).toList();
+  for (final key in keys) {
+    final value = attributes.remove(key)!;
+    if (value == 'Belirtilmemiş') continue;
+    attributes['${AttributeGroup.features}${key.substring(AttributeGroup.equipment.length)}'] = value;
+  }
 }
 
 /// Donanım ve boya/değişen bölümlerini okur (bkz. [AttributeGroup]).
@@ -374,6 +389,15 @@ String? _breadcrumb(Document doc, List<Map<String, dynamic>> jsonLd) {
 String? summarizeAttributes(Map<String, String> attrs, String? category) {
   if (attrs.isEmpty) return null;
   final parts = <String>[];
+
+  // Emlak: "Satılık Daire · 3+1 · 110 m²".
+  if (kindOfCategory(category) == ListingKind.realEstate || attrs.containsKey('Emlak Tipi')) {
+    final type = attrs['Emlak Tipi'] ?? propertyTypeFromCategory(category);
+    final size = attrs['m² (Brüt)'] ?? attrs['m²'] ?? attrs['m² (Net)'];
+    final summary = [?type, ?attrs['Oda Sayısı'], if (size != null) '$size m²'].join(' · ');
+    if (summary.isNotEmpty) return summary;
+  }
+
   // Model çoğu zaman seri adını da içerir ("A3" + "A3 Sportback"): tekrar etmesin.
   final series = attrs['Seri'];
   final model = attrs['Model'];
@@ -415,6 +439,21 @@ void _addStructuredAttributes(ParsedListing p, Map<String, dynamic> node) {
   if (color != null) p.attributes.putIfAbsent('Renk', () => color);
   final gear = _clean(node['vehicleTransmission']?.toString());
   if (gear != null) p.attributes.putIfAbsent('Vites', () => gear);
+
+  // Emlak: oda sayısı ve (brüt) m².
+  final rooms = _clean(node['numberOfRooms']?.toString());
+  if (rooms != null) p.attributes.putIfAbsent('Oda Sayısı', () => rooms);
+  final floorSize = node['floorSize'];
+  final size = _clean((floorSize is Map ? floorSize['value'] : floorSize)?.toString());
+  if (size != null) p.attributes.putIfAbsent('m² (Brüt)', () => size);
+  final address = node['address'];
+  if (p.location == null && address is Map) {
+    final place = [address['addressRegion'], address['addressLocality']]
+        .map((e) => _clean(e?.toString()))
+        .whereType<String>()
+        .join(' / ');
+    if (place.isNotEmpty) p.location = place;
+  }
 }
 
 /// 24229 -> "24.229" (ilan sayfasındaki yazımla aynı).
@@ -501,6 +540,7 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
         if (vehicle != null) 'Marka': vehicle.brand,
         if (vehicle?.series != null) 'Seri': vehicle!.series!,
         if (vehicle?.model != null) 'Model': vehicle!.model!,
+        'Emlak Tipi': ?propertyTypeFromCategory(category),
       },
     );
   }
@@ -532,14 +572,15 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
   for (final node in jsonLd) {
     final offers = node['offers'];
     if (offers is! Map) continue;
-    final offerUrl = offers['url']?.toString();
+    // Emlak listelerinde adres ilanın kendisinde ("url"), araçlarda teklifte durur.
+    final offerUrl = (offers['url'] ?? node['url'])?.toString();
     var id = node['sku']?.toString();
     if (id == null || !RegExp(r'^\d{8,12}$').hasMatch(id)) {
       id = offerUrl == null ? null : _listingHrefRe.firstMatch(offerUrl)?.group(1);
     }
     if (id == null) continue;
     final money = _moneyFromOffer(offers);
-    final image = node['image'];
+    final image = node['image'] ?? node['photo'];
     final imageUrl = image is Map ? image['contentUrl']?.toString() : image?.toString();
     final existing = byId[id];
     if (existing == null) {

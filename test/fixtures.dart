@@ -334,3 +334,71 @@ const desktopSearchHtml = """
   </tr>
  </tbody>
 </table></body></html>""";
+
+const homeDetailUrl = 'https://www.sahibinden.com/ilan/emlak-konut-satilik-ferah-3-plus1-daire-1357895494/detay';
+
+/// Mobil emlak ilanı sayfası örnek alınarak hazırlanmış sayfa: özellik listesi
+/// araçlarla aynı yapıdadır, "ÖZELLİKLER" başlığı altında gruplar vardır.
+String homeDetail({String price = '6.000.000 TL', String facade = 'Batı, Doğu, Güney'}) => """
+<!DOCTYPE html><html><head><title>FERAH 3+1 DAİRE</title>
+<link rel="canonical" href="$homeDetailUrl">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+ {"@type":"ListItem","item":"https://www.sahibinden.com/","name":"Ana Sayfa","position":1},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/kategori/emlak","name":"Emlak","position":2},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/emlak-konut","name":"Konut","position":3},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/satilik","name":"Satılık","position":4},
+ {"@type":"ListItem","item":"https://www.sahibinden.com/satilik-daire","name":"Daire","position":5}]}
+</script></head><body>
+<h1 class="classified-title">FERAH 3+1 DAİRE</h1>
+<ul class="image"><li><img class="s-image" src="https://i0.shbdn.com/photos/89/54/94/x5_1357895494shz.jpg"></li></ul>
+<a class="favorite icon" ng-init="isFavorited=false;ifs=false;classifiedId=1357895494"></a>
+<div class="address">
+ <a href="/satilik-daire/ankara" track-label="Adres Breadcrumb | Ankara"> Ankara</a> /
+ <a href="/satilik-daire/ankara-cankaya" track-label="Adres Breadcrumb | Çankaya"> Çankaya</a> /
+ <a href="/satilik-daire/ankara-cankaya-tinaztepe" track-label="Adres Breadcrumb | Tınaztepe Mh."> Tınaztepe Mh.</a></div>
+<dl class="classified-info-list">
+ <div class="classified-info-item"><dt>Fiyat</dt><dd class="price"> $price</dd>
+  <dd class="classified-info-extra"><input type="hidden" id="favoriteClassifiedPrice" value=" $price"></dd></div>
+ <div class="classified-info-item"><dt>İlan Tarihi</dt><dd>01 Ocak 2027</dd></div>
+ <div class="classified-info-item"><dt>İlan No</dt><dd class="classifiedId" id="classifiedId">1357895494</dd></div>
+ <div class="classified-info-item"><dt>Emlak Tipi</dt><dd>Satılık Daire</dd></div>
+ <div class="classified-info-item"><dt>m² (Brüt)</dt><dd>110</dd></div>
+ <div class="classified-info-item"><dt>m² (Net)</dt><dd>100</dd></div>
+ <div class="classified-info-item"><dt>Oda Sayısı</dt><dd>3+1</dd></div>
+ <div class="classified-info-item"><dt>Bina Yaşı</dt><dd>26-30 arası</dd></div>
+ <div class="classified-info-item"><dt>Bulunduğu Kat</dt><dd>2</dd></div>
+ <div class="classified-info-item"><dt>Tapu Durumu</dt><dd>Kat Mülkiyetli</dd></div>
+</dl>
+<div class="detail-group-specification"><span> ÖZELLİKLER</span></div>
+<div class="detail-group-container">
+ <ul class="detail-group"><li><h3> Konut Tipi</h3><span class="no-data">Belirtilmemiş</span></li></ul>
+ <ul class="detail-group"><li><h3> Cephe</h3><span> $facade</span></li></ul>
+ <ul class="detail-group"><li><h3> Ulaşım</h3><span> Anayol, Metro, Otobüs Durağı</span></li></ul>
+</div>
+<div id="descriptionBottomSheet"><p>Masrafsız, ferah daire.</p></div>
+</body></html>""";
+
+/// Mobil emlak arama listesi: oda sayısı ve m² yapısal veridedir; ilanın
+/// adresi teklifin değil ilanın üzerinde durur.
+const homeSearchHtml = """
+<html lang="tr"><head><title>Çankaya Satılık Daire İlanları</title>
+<script type="application/ld+json">
+[{"@context":"https://schema.org/","@type":["SingleFamilyResidence","Product"],"name":"FERAH 3+1 DAİRE","numberOfRooms":"3+1",
+  "address":{"@type":"PostalAddress","addressLocality":"Çankaya","addressRegion":"Ankara"},
+  "floorSize":{"@type":"QuantitativeValue","value":"110"},
+  "url":"/ilan/emlak-konut-satilik-ferah-3-plus1-daire-1357895494/detay",
+  "photo":"https://i0.shbdn.com/photos/89/54/94/x5_1357895494shz.avif",
+  "offers":{"@type":"Offer","price":"6000000","priceCurrency":"TRY","availability":"https://schema.org/InStock"}}]
+</script></head><body>
+<ul class="search-results">
+ <li data-id="1357895494" class="search-result-item searchResultsRowClass">
+  <a s-click="generateEdrAndRedirect('/ilan/emlak-konut-satilik-ferah-3-plus1-daire-1357895494/detay', '[CategoryBreadcrumb{id=3518, label=Emlak}, CategoryBreadcrumb{id=3613, label=Konut}, CategoryBreadcrumb{id=16623, label=Satılık}, CategoryBreadcrumb{id=16633, label=Daire}]')"
+     href="/ilan/emlak-konut-satilik-ferah-3-plus1-daire-1357895494/detay" class="search-classified-link mui-btn">
+   <div class="thumb"></div>
+   <h2 class="item-title">FERAH 3+1 DAİRE</h2>
+   <div class="item-price"><span> 6.000.000 TL</span></div>
+   <div class="item-container"><h4 class="item-location">Ankara, Çankaya</h4></div>
+  </a>
+ </li>
+</ul></body></html>""";

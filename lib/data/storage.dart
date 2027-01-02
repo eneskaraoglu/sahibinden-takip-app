@@ -14,9 +14,11 @@ class AppStorage {
 
   static const dbFileName = 'ilan_takip.db';
 
-  static Future<AppStorage> open() async {
+  /// [reset] verilirse klasör boşaltılarak açılır (yalnızca örnek veri için).
+  static Future<AppStorage> open({String folder = 'data', bool reset = false}) async {
     final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(docs.path, 'data'));
+    final dir = Directory(p.join(docs.path, folder));
+    if (reset && await dir.exists()) await dir.delete(recursive: true);
     await dir.create(recursive: true);
     return AppStorage(dir);
   }

@@ -29,6 +29,7 @@ class AiPromptStore {
 
       return AiPromptTexts(
         vehicle: text('vehicle', AiPromptTexts.defaultVehicle),
+        realEstate: text('realEstate', AiPromptTexts.defaultRealEstate),
         generic: text('generic', AiPromptTexts.defaultGeneric),
       );
     } catch (e) {
@@ -45,6 +46,7 @@ class AiPromptStore {
     }
 
     put('vehicle', texts.vehicle, AiPromptTexts.defaultVehicle);
+    put('realEstate', texts.realEstate, AiPromptTexts.defaultRealEstate);
     put('generic', texts.generic, AiPromptTexts.defaultGeneric);
 
     final file = _storage.file(fileName);

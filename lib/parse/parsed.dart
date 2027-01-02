@@ -6,20 +6,49 @@ enum PageKind { detail, search, removed, priceHistory, unknown }
 /// İlan sayfası okuyucusunun sürümü. Okuyucu yeni bir bölümü okumaya
 /// başladığında artar; böylece eski sürümle kaydedilmiş bir ilanda o bölümün
 /// ilk kez görünmesi "ilan değişti" sayılmaz (bkz. [AttributeGroup.introducedAfter]).
-const detailParserVersion = 2;
+const detailParserVersion = 3;
+
+/// İlanın türü. Liste görünümü, sıralama, gruplama ve yapay zekâ soruları
+/// türe göre değişir; tür kategori yolunun başından anlaşılır.
+enum ListingKind { vehicle, realEstate, other }
+
+ListingKind kindOfCategory(String? category) {
+  final root = category?.split(' > ').first;
+  return switch (root) {
+    'Vasıta' => ListingKind.vehicle,
+    'Emlak' => ListingKind.realEstate,
+    _ => ListingKind.other,
+  };
+}
+
+/// Emlak ilanlarında kategori yolundan ilan türü: "Emlak > Konut > Satılık >
+/// Daire" -> "Satılık Daire", "Emlak > Arsa > Satılık" -> "Satılık Arsa".
+String? propertyTypeFromCategory(String? category) {
+  if (category == null) return null;
+  final parts = category.split(' > ');
+  if (parts.first != 'Emlak' || parts.length < 3) return null;
+  return parts.length > 3 ? '${parts[2]} ${parts[3]}' : '${parts[2]} ${parts[1]}';
+}
 
 /// Liste halindeki bölümler özelliklerle aynı yerde, ön ekli anahtarlarla
 /// saklanır: "Donanım · Güvenlik" -> "ABS, ESP, ...". Değerler ", " ile ayrılır.
 class AttributeGroup {
   static const equipment = 'Donanım · ';
   static const damage = 'Boya/Değişen · ';
-  static const all = [equipment, damage];
+
+  /// Emlak ilanlarındaki özellik grupları (Cephe, İç Özellikler, Muhit ...).
+  static const features = 'Özellik · ';
+  static const all = [equipment, damage, features];
   static const separator = ', ';
 
   static bool isGrouped(String key) => all.any(key.startsWith);
 
   /// [version] sürümündeki okuyucunun henüz okumadığı bölümlerin ön ekleri.
-  static List<String> introducedAfter(int version) => version < 2 ? all : const [];
+  static List<String> introducedAfter(int version) => version < 2
+      ? all
+      : version < 3
+          ? const [features]
+          : const [];
 
   /// Bir bölümün satırları: ön eki atılmış başlık -> değer.
   static Map<String, String> of(Map<String, String> attributes, String prefix) => {

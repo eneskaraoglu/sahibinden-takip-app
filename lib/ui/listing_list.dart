@@ -11,9 +11,13 @@ import 'widgets.dart';
 /// Takipteki ilanların filtrelenebilir listesi. [searchId] verilirse yalnızca
 /// o aramadan kaydedilen ilanlar gösterilir.
 class ListingList extends StatefulWidget {
-  const ListingList({super.key, this.searchId, required this.emptyState});
+  const ListingList({super.key, this.searchId, this.realEstate, required this.emptyState});
 
   final int? searchId;
+
+  /// true: yalnızca emlak ilanları; false: geri kalanlar (araçlar ve türü
+  /// bilinmeyenler); null: hepsi (listenin görünümü çoğunluğa göre seçilir).
+  final bool? realEstate;
   final Widget emptyState;
 
   @override
@@ -26,7 +30,17 @@ class _ListingListState extends State<ListingList> {
   ListingFilter _filter = ListingFilter.all;
 
   /// Seçilen sıralama ekranlar arasında (uygulama kapanana kadar) korunur.
-  static ListingSort _sort = ListingSort.recent;
+  /// Araç ve emlak listelerinin sıralaması ayrı tutulur.
+  static final _sorts = {false: ListingSort.recent, true: ListingSort.recent};
+
+  /// Liste emlak görünümünde mi? (Sıralama seçenekleri, gruplama ve satırlar.)
+  late bool _realEstateMode = widget.realEstate ?? false;
+
+  ListingSort get _sort => _sorts[_realEstateMode]!;
+  set _sort(ListingSort value) => _sorts[_realEstateMode] = value;
+
+  List<ListingGroup> _groups(List<Listing> items) =>
+      groupListings([...items], byDistrict: _sort == ListingSort.district);
   List<Listing>? _items;
   int _loadSeq = 0;
 
@@ -85,8 +99,17 @@ class _ListingListState extends State<ListingList> {
       sort: _sort,
       query: _queryController.text,
       searchId: widget.searchId,
+      realEstate: widget.realEstate,
     );
     if (!mounted || seq != _loadSeq) return;
+    // Karışık listede (arama sayfası) görünüm çoğunluğa göre seçilir.
+    if (widget.realEstate == null && items.isNotEmpty) {
+      final mode = items.where((l) => l.isRealEstate).length * 2 > items.length;
+      if (mode != _realEstateMode) {
+        setState(() => _realEstateMode = mode);
+        return _load();
+      }
+    }
     setState(() {
       _items = items;
       // Listeden çıkan (silinen, filtreye takılan) ilanlar seçili kalmasın.
@@ -167,7 +190,7 @@ class _ListingListState extends State<ListingList> {
 
   Widget _buildList(BuildContext context, List<Listing> items) {
     final padding = EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom);
-    if (_sort != ListingSort.brandModel) {
+    if (!_sort.isGrouped) {
       return ListView.separated(
         padding: padding,
         itemCount: items.length,
@@ -179,7 +202,7 @@ class _ListingListState extends State<ListingList> {
     // Marka/model sıralamasında ilanlar gruplanır; her grubun başında fiyat
     // özeti durur. Başlığa dokununca grubun ilanları kapanır ya da açılır.
     final rows = <(ListingGroup, Listing?)>[
-      for (final group in groupListings([...items])) ...[
+      for (final group in _groups(items)) ...[
         (group, null),
         if (!_collapsed.contains(_groupKey(group)))
           for (final listing in group.listings) (group, listing),
@@ -197,6 +220,7 @@ class _ListingListState extends State<ListingList> {
           final key = _groupKey(group);
           return _GroupHeader(
             group: group,
+            byDistrict: _sort == ListingSort.district,
             collapsed: _collapsed.contains(key),
             onTap: () => setState(() {
               if (!_collapsed.remove(key)) _collapsed.add(key);
@@ -223,7 +247,7 @@ class _ListingListState extends State<ListingList> {
 
   /// Görünen grupların hepsi kapalıysa açar, değilse hepsini kapatır.
   void _toggleAllGroups(List<Listing> items) {
-    final keys = {for (final group in groupListings([...items])) _groupKey(group)};
+    final keys = {for (final group in _groups(items)) _groupKey(group)};
     setState(() {
       if (_collapsed.containsAll(keys)) {
         _collapsed.removeAll(keys);
@@ -234,7 +258,7 @@ class _ListingListState extends State<ListingList> {
   }
 
   bool _allGroupsCollapsed(List<Listing> items) =>
-      items.isNotEmpty && items.every((l) => _collapsed.contains(l.modelGroup ?? ''));
+      items.isNotEmpty && _groups(items).every((group) => _collapsed.contains(_groupKey(group)));
 
   bool get _isFiltered => _filter != ListingFilter.all || _queryController.text.trim().isNotEmpty;
 
@@ -319,7 +343,7 @@ class _ListingListState extends State<ListingList> {
                   _load();
                 },
                 itemBuilder: (_) => [
-                  for (final sort in ListingSort.values)
+                  for (final sort in ListingSort.forKind(realEstate: _realEstateMode))
                     CheckedPopupMenuItem(value: sort, checked: sort == _sort, child: Text(sort.label)),
                 ],
               ),
@@ -335,8 +359,8 @@ class _ListingListState extends State<ListingList> {
                   child: Text(
                     [
                       if (filtered) 'Filtre: ${_filterLabels[_filter]}',
-                      if (_sort == ListingSort.brandModel)
-                        'Modele göre gruplandı'
+                      if (_sort.isGrouped)
+                        _sort == ListingSort.district ? 'İlçeye göre gruplandı' : 'Modele göre gruplandı'
                       else if (sorted)
                         'Sıralama: ${_sort.label}',
                     ].join(' · '),
@@ -345,7 +369,7 @@ class _ListingListState extends State<ListingList> {
                         ),
                   ),
                 ),
-                if (_sort == ListingSort.brandModel && items.isNotEmpty)
+                if (_sort.isGrouped && items.isNotEmpty)
                   TextButton(
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
@@ -375,9 +399,17 @@ class _ListingListState extends State<ListingList> {
 
 /// Marka/model grubunun başlığı: kaç ilan olduğu ve fiyat aralığı.
 class _GroupHeader extends StatelessWidget {
-  const _GroupHeader({required this.group, required this.collapsed, required this.onTap});
+  const _GroupHeader({
+    required this.group,
+    required this.byDistrict,
+    required this.collapsed,
+    required this.onTap,
+  });
 
   final ListingGroup group;
+
+  /// Emlak listesinde gruplar ilçedir ve özet m² fiyatını da gösterir.
+  final bool byDistrict;
   final bool collapsed;
   final VoidCallback onTap;
 
@@ -391,8 +423,11 @@ class _GroupHeader extends StatelessWidget {
       prices = formatPrice(group.minPrice, group.currency);
     } else {
       prices = '${formatPrice(group.minPrice, group.currency)} – ${formatPrice(group.maxPrice, group.currency)}'
-          ' · ort. ${formatPrice(group.averagePrice, group.currency)}';
+          '${byDistrict && group.averagePricePerM2 != null ? '' : ' · ort. ${formatPrice(group.averagePrice, group.currency)}'}';
     }
+    final perM2 = byDistrict && group.averagePricePerM2 != null
+        ? 'ort. ${formatPrice(group.averagePricePerM2, group.currency)}/m²'
+        : null;
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
       child: InkWell(
@@ -401,7 +436,7 @@ class _GroupHeader extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Row(
             children: [
-              Expanded(child: _summary(theme, prices)),
+              Expanded(child: _summary(theme, [?prices, ?perM2].join(' · '))),
               Icon(collapsed ? Icons.expand_more : Icons.expand_less, color: theme.colorScheme.onSurfaceVariant),
             ],
           ),
@@ -410,7 +445,7 @@ class _GroupHeader extends StatelessWidget {
     );
   }
 
-  Widget _summary(ThemeData theme, String? prices) {
+  Widget _summary(ThemeData theme, String prices) {
     return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -418,7 +453,7 @@ class _GroupHeader extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  group.name ?? 'Markası bilinmeyenler',
+                  group.name ?? (byDistrict ? 'Konumu bilinmeyenler' : 'Markası bilinmeyenler'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
@@ -427,7 +462,7 @@ class _GroupHeader extends StatelessWidget {
               Text('${group.listings.length} ilan', style: theme.textTheme.labelMedium),
             ],
           ),
-          if (prices != null)
+          if (prices.isNotEmpty)
             Text(
               prices,
               maxLines: 1,
@@ -515,16 +550,20 @@ class ListingTile extends StatelessWidget {
                   for (final line in describeListing(listing))
                     Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: detail),
                   const SizedBox(height: 4),
-                  Row(
+                  // Dar ekranda sığmayan parçalar alt satıra geçer.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         formatPrice(listing.price, listing.currency),
                         style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                       ),
-                      const SizedBox(width: 6),
                       PriceDelta(listing: listing),
-                      if (badge != null) ...[
-                        const SizedBox(width: 8),
+                      if (listing.isRealEstate && listing.pricePerSquareMeter != null)
+                        Text('${formatPrice(listing.pricePerSquareMeter, listing.currency)}/m²', style: muted),
+                      if (badge != null)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                           decoration: BoxDecoration(
@@ -538,8 +577,6 @@ class ListingTile extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ],
-                      const Spacer(),
                       if (listing.isRemoved) const RemovedChip(),
                     ],
                   ),

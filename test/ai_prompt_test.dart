@@ -100,12 +100,12 @@ void main() {
     ]);
   });
 
-  test('araç olmayan ilanda genel sorular kullanılır, kaldırılan ilan belirtilir', () {
+  test('araç ve emlak olmayan ilanda genel sorular kullanılır, kaldırılan ilan belirtilir', () {
     final prompt = buildAiPrompt(
       listing(
-        attributes: {'m² (Brüt)': '120', 'Oda Sayısı': '3+1'},
+        attributes: {'Marka': 'Apple', 'Model': 'iPhone 13', 'Dahili Hafıza': '128 GB'},
         status: ListingStatus.removed,
-        category: 'Emlak > Konut > Satılık > Daire',
+        category: 'İkinci El ve Sıfır Alışveriş > Cep Telefonu > Modeller',
       ),
       [change(6, ChangeField.status, ListingStatus.active, ListingStatus.removed)],
     );
@@ -113,18 +113,56 @@ void main() {
     expect(prompt, isNot(contains('ikinci el araç')));
     expect(prompt, isNot(contains('\nAraç: ')));
     expect(prompt, contains('Durum: İlan yayından kaldırılmış'));
-    expect(prompt, contains('Oda Sayısı: 3+1'));
+    expect(prompt, contains('Dahili Hafıza: 128 GB'));
     expect(prompt, contains('6 Ocak 2027: ilan yayından kalktı'));
   });
 
+  test('emlak ilanında emlak soruları, m² fiyatı ve ayrıntılı özellikler yazılır', () {
+    final prompt = buildAiPrompt(
+      listing(
+        attributes: {
+          'Emlak Tipi': 'Satılık Daire',
+          'm² (Brüt)': '110',
+          'm² (Net)': '100',
+          'Oda Sayısı': '3+1',
+          'Bina Yaşı': '26-30 arası',
+          'Özellik · Cephe': 'Batı, Doğu',
+        },
+        category: 'Emlak > Konut > Satılık > Daire',
+      ),
+      const [],
+    );
+    expect(prompt, startsWith('Aşağıda bir emlak ilanının bilgileri var.'));
+    expect(prompt, contains('Tapu, iskân'));
+    expect(prompt, contains('bilmediğin şeyi uydurma'));
+    expect(prompt, contains('Emlak: Satılık Daire · 3+1 · 110 m²'));
+    expect(prompt, contains('Fiyat: 815.000 TL\nm² fiyatı: 7.409 TL'));
+    expect(prompt, isNot(contains('\nAraç: ')));
+    expect(prompt, contains('--- ÖZELLİKLER ---\nEmlak Tipi: Satılık Daire\n'));
+    expect(prompt, contains('Bina Yaşı: 26-30 arası'));
+    expect(prompt, contains('--- AYRINTILI ÖZELLİKLER ---\nCephe: Batı, Doğu'));
+    expect(prompt, isNot(contains('Özellik · Cephe')));
+  });
+
   test('düzenlenmiş sorular hazır metnin yerine geçer, boş metin hazır metne döner', () {
-    const texts = AiPromptTexts(vehicle: '  Bu aracı 3 maddede özetle.\n', generic: '   ');
+    const texts = AiPromptTexts(
+      vehicle: '  Bu aracı 3 maddede özetle.\n',
+      realEstate: 'Bu evi kısaca yorumla.',
+      generic: '   ',
+    );
 
     final vehicle = buildAiPrompt(listing(), const [], texts: texts);
     expect(vehicle, startsWith('Bu aracı 3 maddede özetle.\n\n===== İLAN =====\nBaşlık: TEMİZ AİLE ARACI'));
     expect(vehicle, isNot(contains('bilmediğin şeyi uydurma')));
 
-    final generic = buildAiPrompt(listing(attributes: {'Oda Sayısı': '3+1'}, category: 'Emlak > Konut'), const [], texts: texts);
+    final home = buildAiPrompt(listing(attributes: {'Oda Sayısı': '3+1'}, category: 'Emlak > Konut'), const [], texts: texts);
+    expect(home, startsWith('Bu evi kısaca yorumla.\n\n===== İLAN ====='));
+
+    final generic = buildAiPrompt(
+      listing(attributes: {'Marka': 'Apple'}, category: 'İkinci El ve Sıfır Alışveriş > Cep Telefonu'),
+      const [],
+      texts: texts,
+    );
     expect(generic, startsWith('${AiPromptTexts.defaultGeneric}\n\n===== İLAN ====='));
   });
 
@@ -175,6 +213,15 @@ void main() {
       final texts = await store.load();
       expect(texts.vehicle, 'Kısaca yorumla.\nÇok "uzun" yazma.');
       expect(texts.generic, AiPromptTexts.defaultGeneric);
+    });
+
+    test('emlak soruları ayrı saklanır', () async {
+      await store.save(const AiPromptTexts(realEstate: 'Bu evi yorumla.'));
+      expect(jsonDecode(file().readAsStringSync()), {'realEstate': 'Bu evi yorumla.'});
+      final texts = await store.load();
+      expect(texts.realEstate, 'Bu evi yorumla.');
+      expect(texts.vehicle, AiPromptTexts.defaultVehicle);
+      expect(AiPromptTexts.defaultRealEstate, contains('emlak ilanının'));
     });
 
     test('hazır metne dönülünce ya da metin boşaltılınca kayıt silinir', () async {

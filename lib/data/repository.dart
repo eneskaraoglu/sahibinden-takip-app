@@ -132,11 +132,23 @@ enum ListingSort {
   kmAsc('KM (düşükten yükseğe)'),
   kmDesc('KM (yüksekten düşüğe)'),
   yearDesc('Yıl (yeniden eskiye)'),
-  yearAsc('Yıl (eskiden yeniye)');
+  yearAsc('Yıl (eskiden yeniye)'),
+  district('İlçe (gruplu)'),
+  m2PriceAsc('m² fiyatı (düşükten yükseğe)'),
+  m2Desc('m² (büyükten küçüğe)'),
+  m2Asc('m² (küçükten büyüğe)');
 
   const ListingSort(this.label);
 
   final String label;
+
+  /// Araç listesi ile emlak listesinin sıralama seçenekleri farklıdır.
+  static List<ListingSort> forKind({required bool realEstate}) => realEstate
+      ? const [recent, district, m2PriceAsc, m2Desc, m2Asc]
+      : const [recent, brandModel, kmAsc, kmDesc, yearDesc, yearAsc];
+
+  /// Bu sıralamada liste gruplanıp grup başlıklarıyla mı gösterilir?
+  bool get isGrouped => this == brandModel || this == district;
 }
 
 class CaptureResult {
@@ -345,6 +357,12 @@ class Repository {
             final unread = AttributeGroup.introducedAfter(old.detailVersion);
             for (final k in keys) {
               if (unread.any(k.startsWith)) continue;
+              // Eski okuyucu emlak özellik gruplarını "Donanım" adıyla saklıyordu.
+              if (old.detailVersion < 3 &&
+                  k.startsWith(AttributeGroup.equipment) &&
+                  p.attributes.keys.any((x) => x.startsWith(AttributeGroup.features))) {
+                continue;
+              }
               final a = old.attributes[k];
               final b = p.attributes[k];
               if (a != b) change('${ChangeField.attrPrefix}$k', a, b);
@@ -520,6 +538,7 @@ class Repository {
     ListingSort sort = ListingSort.recent,
     String query = '',
     int? searchId,
+    bool? realEstate,
   }) async {
     final where = <String>[];
     final args = <Object?>[];
@@ -541,6 +560,9 @@ class Repository {
         '${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'}'
         ' ORDER BY COALESCE(l.last_changed, l.first_seen) DESC, l.id DESC';
     final all = (await db.rawQuery(sql, args)).map(Listing.fromMap).toList();
+    // Tür kategori yolundan anlaşıldığı için sorgudan sonra süzülür: true yalnızca
+    // emlak ilanları, false geri kalan her şey (araçlar ve türü bilinmeyenler).
+    if (realEstate != null) all.removeWhere((l) => l.isRealEstate != realEstate);
     sortListings(all, sort);
     final needle = foldForSearch(query.trim());
     if (needle.isEmpty) return all;
@@ -773,12 +795,23 @@ class Repository {
 /// Listeyi yerinde sıralar. Sıralama değeri bilinmeyen ilanlar (örn. yalnızca
 /// arama listesinden kaydedilmiş, yılı ve km'si okunmamış olanlar) sona kalır;
 /// eşit olanlar "son değişen" sırasını korur.
-/// Aynı marka ve serinin ilanları ile fiyat özetleri.
+/// Aynı marka ve serinin (emlakta aynı ilçenin) ilanları ile fiyat özetleri.
 class ListingGroup {
-  ListingGroup._(this.name, this.listings, this.currency, this.minPrice, this.maxPrice, this.averagePrice);
+  ListingGroup._(
+    this.name,
+    this.listings,
+    this.currency,
+    this.minPrice,
+    this.maxPrice,
+    this.averagePrice,
+    this.averagePricePerM2,
+  );
 
-  /// Marka ve seri; bilinmiyorsa (ilan sayfası hiç açılmamış, araç değil) null.
+  /// Marka ve seri ya da ilçe; bilinmiyorsa null.
   final String? name;
+
+  /// Emlakta, m²'si bilinen ilanların ortalama m² fiyatı.
+  final int? averagePricePerM2;
 
   /// Fiyatı düşükten yükseğe; fiyatı bilinmeyenler sonda.
   final List<Listing> listings;
@@ -799,12 +832,12 @@ class ListingGroup {
   bool isPriciest(Listing l) => hasRange && _counts(l) && l.price == maxPrice;
 }
 
-/// İlanları marka ve seriye göre gruplar. Gruplar ada göre sıralanır, markası
-/// bilinmeyenler tek grup olarak sona kalır.
-List<ListingGroup> groupListings(List<Listing> items) {
+/// İlanları marka ve seriye, [byDistrict] verilirse ilçeye göre gruplar.
+/// Gruplar ada göre sıralanır, adı bilinmeyenler tek grup olarak sona kalır.
+List<ListingGroup> groupListings(List<Listing> items, {bool byDistrict = false}) {
   final byName = <String?, List<Listing>>{};
   for (final l in items) {
-    byName.putIfAbsent(l.modelGroup, () => []).add(l);
+    byName.putIfAbsent(byDistrict ? l.district : l.modelGroup, () => []).add(l);
   }
   final names = byName.keys.toList()
     ..sort((a, b) {
@@ -823,7 +856,7 @@ List<ListingGroup> groupListings(List<Listing> items) {
           return c != 0 ? c : order[a.id]!.compareTo(order[b.id]!);
         });
         final open = [for (final l in listings) if (!l.isRemoved && l.price != null) l];
-        if (open.isEmpty) return ListingGroup._(name, listings, null, null, null, null);
+        if (open.isEmpty) return ListingGroup._(name, listings, null, null, null, null, null);
         // Farklı para birimleri karışmasın: en çok kullanılan esas alınır.
         final counts = <String, int>{};
         for (final l in open) {
@@ -831,6 +864,10 @@ List<ListingGroup> groupListings(List<Listing> items) {
         }
         final currency = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
         final prices = [for (final l in open) if ((l.currency ?? 'TL') == currency) l.price!];
+        final perM2 = [
+          for (final l in open)
+            if ((l.currency ?? 'TL') == currency) ?l.pricePerSquareMeter,
+        ];
         return ListingGroup._(
           name,
           listings,
@@ -838,6 +875,7 @@ List<ListingGroup> groupListings(List<Listing> items) {
           prices.reduce((a, b) => a < b ? a : b),
           prices.reduce((a, b) => a > b ? a : b),
           (prices.reduce((a, b) => a + b) / prices.length).round(),
+          perM2.isEmpty ? null : (perM2.reduce((a, b) => a + b) / perM2.length).round(),
         );
       }(),
   ];
@@ -854,6 +892,11 @@ void sortListings(List<Listing> items, ListingSort sort) {
   String? nameKey(Listing l) {
     final name = l.vehicleName ?? l.summary;
     return name == null ? null : foldForSort(name);
+  }
+
+  int byText(String? x, String? y) {
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    return foldForSort(x).compareTo(foldForSort(y));
   }
 
   final order = {for (var i = 0; i < items.length; i++) items[i].id: i};
@@ -874,6 +917,14 @@ void sortListings(List<Listing> items, ListingSort sort) {
         c = byNumber(a.year, b.year, ascending: true);
       case ListingSort.yearDesc:
         c = byNumber(a.year, b.year, ascending: false);
+      case ListingSort.district:
+        c = byText(a.district, b.district);
+      case ListingSort.m2PriceAsc:
+        c = byNumber(a.pricePerSquareMeter, b.pricePerSquareMeter, ascending: true);
+      case ListingSort.m2Desc:
+        c = byNumber(a.squareMeters, b.squareMeters, ascending: false);
+      case ListingSort.m2Asc:
+        c = byNumber(a.squareMeters, b.squareMeters, ascending: true);
     }
     return c != 0 ? c : order[a.id]!.compareTo(order[b.id]!);
   });

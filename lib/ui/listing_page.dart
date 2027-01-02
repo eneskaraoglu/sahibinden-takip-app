@@ -235,6 +235,10 @@ class _ListingPageState extends State<ListingPage> {
             const _SectionTitle('Boya ve değişen'),
             _GroupedSection(groups: listing.damage),
           ],
+          if (listing.features.isNotEmpty) ...[
+            const _SectionTitle('Ayrıntılı özellikler'),
+            _GroupedSection(groups: listing.features),
+          ],
           if (listing.equipment.isNotEmpty) ...[
             const _SectionTitle('Donanım'),
             _GroupedSection(groups: listing.equipment),
@@ -287,6 +291,8 @@ class _Header extends StatelessWidget {
           ),
           if (first != null && listing.price != null && first != listing.price)
             Text('$firstLabel: ${formatPrice(first, listing.currency)}', style: muted),
+          if (listing.isRealEstate && listing.pricePerSquareMeter != null)
+            Text('m² fiyatı: ${formatPrice(listing.pricePerSquareMeter, listing.currency)}', style: muted),
           const SizedBox(height: 8),
           if (listing.location != null) Text(listing.location!, style: muted),
           if (listing.category != null) Text(listing.category!, style: muted),
