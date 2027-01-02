@@ -128,7 +128,7 @@ enum ListingFilter { all, priceChanged, removed }
 
 enum ListingSort {
   recent('Son değişen'),
-  brandModel('Marka / model (A → Z)'),
+  brandModel('Marka / model (gruplu)'),
   kmAsc('KM (düşükten yükseğe)'),
   kmDesc('KM (yüksekten düşüğe)'),
   yearDesc('Yıl (yeniden eskiye)'),
@@ -754,6 +754,76 @@ class Repository {
 /// Listeyi yerinde sıralar. Sıralama değeri bilinmeyen ilanlar (örn. yalnızca
 /// arama listesinden kaydedilmiş, yılı ve km'si okunmamış olanlar) sona kalır;
 /// eşit olanlar "son değişen" sırasını korur.
+/// Aynı marka ve serinin ilanları ile fiyat özetleri.
+class ListingGroup {
+  ListingGroup._(this.name, this.listings, this.currency, this.minPrice, this.maxPrice, this.averagePrice);
+
+  /// Marka ve seri; bilinmiyorsa (ilan sayfası hiç açılmamış, araç değil) null.
+  final String? name;
+
+  /// Fiyatı düşükten yükseğe; fiyatı bilinmeyenler sonda.
+  final List<Listing> listings;
+
+  /// Özetler yalnızca yayındaki, fiyatı bilinen ilanlardan hesaplanır;
+  /// öyle ilan yoksa hepsi null.
+  final String? currency;
+  final int? minPrice;
+  final int? maxPrice;
+  final int? averagePrice;
+
+  bool get hasRange => minPrice != null && minPrice != maxPrice;
+
+  bool _counts(Listing l) => !l.isRemoved && l.price != null && (l.currency ?? 'TL') == currency;
+
+  /// Grubun en ucuz ilanı mı? Tek fiyatlı gruplarda kimse işaretlenmez.
+  bool isCheapest(Listing l) => hasRange && _counts(l) && l.price == minPrice;
+  bool isPriciest(Listing l) => hasRange && _counts(l) && l.price == maxPrice;
+}
+
+/// İlanları marka ve seriye göre gruplar. Gruplar ada göre sıralanır, markası
+/// bilinmeyenler tek grup olarak sona kalır.
+List<ListingGroup> groupListings(List<Listing> items) {
+  final byName = <String?, List<Listing>>{};
+  for (final l in items) {
+    byName.putIfAbsent(l.modelGroup, () => []).add(l);
+  }
+  final names = byName.keys.toList()
+    ..sort((a, b) {
+      if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+      return foldForSort(a).compareTo(foldForSort(b));
+    });
+
+  return [
+    for (final name in names)
+      () {
+        final listings = byName[name]!;
+        final order = {for (var i = 0; i < listings.length; i++) listings[i].id: i};
+        listings.sort((a, b) {
+          final x = a.price, y = b.price;
+          final c = (x == null || y == null) ? (x == null ? (y == null ? 0 : 1) : -1) : x.compareTo(y);
+          return c != 0 ? c : order[a.id]!.compareTo(order[b.id]!);
+        });
+        final open = [for (final l in listings) if (!l.isRemoved && l.price != null) l];
+        if (open.isEmpty) return ListingGroup._(name, listings, null, null, null, null);
+        // Farklı para birimleri karışmasın: en çok kullanılan esas alınır.
+        final counts = <String, int>{};
+        for (final l in open) {
+          counts.update(l.currency ?? 'TL', (n) => n + 1, ifAbsent: () => 1);
+        }
+        final currency = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+        final prices = [for (final l in open) if ((l.currency ?? 'TL') == currency) l.price!];
+        return ListingGroup._(
+          name,
+          listings,
+          currency,
+          prices.reduce((a, b) => a < b ? a : b),
+          prices.reduce((a, b) => a > b ? a : b),
+          (prices.reduce((a, b) => a + b) / prices.length).round(),
+        );
+      }(),
+  ];
+}
+
 void sortListings(List<Listing> items, ListingSort sort) {
   if (sort == ListingSort.recent) return; // sorgu zaten bu sırada döner
 

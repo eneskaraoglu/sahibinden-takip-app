@@ -220,6 +220,41 @@ void main() {
     });
   });
 
+  test('paylaşılan favori listesinden başlığı, fiyatı, marka ve modeli okur', () {
+    final page = parsePage(
+      favoriteListHtml,
+      'https://www.sahibinden.com/favori-ilanlar/shared/folder/visit?token=abc',
+    );
+    expect(page.kind, PageKind.search);
+    expect(page.pageTitle, 'Favori İlanlar');
+    expect(page.items, hasLength(2));
+
+    final opel = page.items[0];
+    expect(opel.id, '1351889052');
+    expect(opel.isDetail, isFalse);
+    expect(opel.title, '2025 OPEL FRONTERA 1.2 HYBRİD GS');
+    expect(opel.price, 1695000);
+    expect(opel.currency, 'TL');
+    expect(opel.url, 'https://www.sahibinden.com/ilan/vasita-arazi-suv-pickup-opel-2025-opel-frontera-1351889052/detay');
+    expect(opel.category, 'Vasıta > Arazi, SUV & Pickup > Opel > Frontera > 1.2 T > GS');
+    expect(opel.summary, 'Opel Frontera 1.2 T GS');
+    expect(opel.thumbUrl, contains('1351889052teh'));
+
+    final audi = page.items[1];
+    expect(audi.category, 'Vasıta > Otomobil > Audi > A3 > A3 Sportback > 30 TDI > Sport');
+    expect(audi.summary, 'Audi A3 Sportback 30 TDI Sport');
+  });
+
+  test('kategori yolundan marka ve model çıkarılır', () {
+    final v = vehicleFromCategory('Vasıta > Arazi, SUV & Pickup > Citroen > C3 AirCross > 1.2 > Max')!;
+    expect((v.brand, v.series, v.model), ('Citroen', 'C3 AirCross', '1.2 Max'));
+    final short = vehicleFromCategory('Vasıta > Otomobil > Audi')!;
+    expect((short.brand, short.series, short.model), ('Audi', null, null));
+    expect(vehicleFromCategory('Vasıta > Otomobil'), isNull);
+    expect(vehicleFromCategory('Emlak > Konut > Satılık > Daire'), isNull);
+    expect(vehicleFromCategory(null), isNull);
+  });
+
   test('ilanın favorilerde olup olmadığını okur', () {
     bool? favorite(String button) =>
         parsePage(mobileDetailHtml.replaceFirst('</body>', '$button</body>'), detailUrl).detail!.isFavorite;

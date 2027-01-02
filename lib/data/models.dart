@@ -111,12 +111,33 @@ class Listing {
   String get displayTitle => title ?? 'İlan $id';
 
   /// Marka ve model, örn. "Audi A3 Sportback 30 TDI Sport". Araç değilse null.
+  ///
+  /// İlan sayfası açılmadıysa özellikler yoktur; o zaman kategori yolundan okunur.
   String? get vehicleName {
-    final series = attributes['Seri'];
-    final model = attributes['Model'];
-    // Model çoğu zaman seri adını da içerir ("A3" + "A3 Sportback"): tekrar etmesin.
-    final showSeries = series != null && !(model?.startsWith(series) ?? false);
-    final name = [attributes['Marka'], if (showSeries) series, model].whereType<String>().join(' ');
+    if (attributes['Marka'] == null) {
+      final v = vehicleFromCategory(category);
+      if (v != null) return vehicleDisplayName(v.brand, v.series, v.model);
+    }
+    return vehicleDisplayName(attributes['Marka'], attributes['Seri'], attributes['Model']);
+  }
+
+  /// Marka ve seri, örn. "Audi A3": aynı modelin ilanları bununla gruplanır.
+  /// Araç değilse null.
+  ///
+  /// Seri, kategori yolunda markadan sonra gelen addan alınır. İlandaki "Seri"
+  /// alanı tutarsızdır: bazı ilanlarda hiç yoktur, bazılarında motoru da içerir
+  /// ("3008" yerine "3008 1.2 PureTech").
+  String? get modelGroup {
+    final brand = attributes['Marka'];
+    if (brand != null) {
+      final path = category?.split(' > ') ?? const <String>[];
+      final i = path.indexOf(brand);
+      if (i >= 0 && i + 1 < path.length) return '$brand ${path[i + 1]}';
+    }
+    final fromCategory = brand == null ? vehicleFromCategory(category) : null;
+    final name = [brand ?? fromCategory?.brand, attributes['Seri'] ?? fromCategory?.series]
+        .whereType<String>()
+        .join(' ');
     return name.isEmpty ? null : name;
   }
 

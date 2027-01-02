@@ -56,6 +56,56 @@ class _ListingListState extends State<ListingList> {
     setState(() => _items = items);
   }
 
+  /// Sağa kaydırınca silme: bırakınca onay sorulur.
+  Widget _tile(BuildContext context, Listing listing, {String? badge}) => Dismissible(
+        key: ValueKey(listing.id),
+        direction: DismissDirection.startToEnd,
+        background: const DeleteSwipeBackground(),
+        confirmDismiss: (_) => confirmAndDeleteListing(context, listing),
+        onDismissed: (_) => setState(() => _items?.removeWhere((l) => l.id == listing.id)),
+        child: ListingTile(listing: listing, badge: badge),
+      );
+
+  Widget _buildList(BuildContext context, List<Listing> items) {
+    final padding = EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom);
+    if (_sort != ListingSort.brandModel) {
+      return ListView.separated(
+        padding: padding,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const Divider(height: 1, indent: 112),
+        itemBuilder: (context, i) => _tile(context, items[i]),
+      );
+    }
+
+    // Marka/model sıralamasında ilanlar gruplanır; her grubun başında fiyat özeti durur.
+    final rows = <(ListingGroup, Listing?)>[
+      for (final group in groupListings([...items])) ...[
+        (group, null),
+        for (final listing in group.listings) (group, listing),
+      ],
+    ];
+    return ListView.separated(
+      padding: padding,
+      itemCount: rows.length,
+      separatorBuilder: (_, i) => rows[i].$2 != null && rows[i + 1].$2 != null
+          ? const Divider(height: 1, indent: 112)
+          : const SizedBox.shrink(),
+      itemBuilder: (context, i) {
+        final (group, listing) = rows[i];
+        if (listing == null) return _GroupHeader(group: group);
+        return _tile(
+          context,
+          listing,
+          badge: group.isCheapest(listing)
+              ? 'En düşük'
+              : group.isPriciest(listing)
+                  ? 'En yüksek'
+                  : null,
+        );
+      },
+    );
+  }
+
   bool get _isFiltered => _filter != ListingFilter.all || _queryController.text.trim().isNotEmpty;
 
   @override
@@ -143,7 +193,9 @@ class _ListingListState extends State<ListingList> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'Sıralama: ${_sort.label}',
+                _sort == ListingSort.brandModel
+                    ? 'Marka ve modele göre gruplandı · grup içinde fiyata göre'
+                    : 'Sıralama: ${_sort.label}',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -157,33 +209,71 @@ class _ListingListState extends State<ListingList> {
                   title: 'Eşleşen ilan yok',
                   message: 'Aramayı ya da filtreyi değiştir.',
                 )
-              : ListView.separated(
-                  padding: EdgeInsets.only(bottom: 96 + MediaQuery.paddingOf(context).bottom),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1, indent: 112),
-                  itemBuilder: (context, i) {
-                    final listing = items[i];
-                    // Sağa kaydırınca silme: bırakınca onay sorulur.
-                    return Dismissible(
-                      key: ValueKey(listing.id),
-                      direction: DismissDirection.startToEnd,
-                      background: const DeleteSwipeBackground(),
-                      confirmDismiss: (_) => confirmAndDeleteListing(context, listing),
-                      onDismissed: (_) => setState(() => _items?.removeWhere((l) => l.id == listing.id)),
-                      child: ListingTile(listing: listing),
-                    );
-                  },
-                ),
+              : _buildList(context, items),
         ),
       ],
     );
   }
 }
 
+/// Marka/model grubunun başlığı: kaç ilan olduğu ve fiyat aralığı.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({required this.group});
+
+  final ListingGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final String? prices;
+    if (group.minPrice == null) {
+      prices = null;
+    } else if (!group.hasRange) {
+      prices = formatPrice(group.minPrice, group.currency);
+    } else {
+      prices = '${formatPrice(group.minPrice, group.currency)} – ${formatPrice(group.maxPrice, group.currency)}'
+          ' · ort. ${formatPrice(group.averagePrice, group.currency)}';
+    }
+    return Container(
+      width: double.infinity,
+      color: theme.colorScheme.surfaceContainerHigh,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  group.name ?? 'Markası bilinmeyenler',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text('${group.listings.length} ilan', style: theme.textTheme.labelMedium),
+            ],
+          ),
+          if (prices != null)
+            Text(
+              prices,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class ListingTile extends StatelessWidget {
-  const ListingTile({super.key, required this.listing});
+  const ListingTile({super.key, required this.listing, this.badge});
 
   final Listing listing;
+
+  /// Fiyatın yanında gösterilen kısa not, örn. gruptaki "En düşük" fiyat.
+  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -236,6 +326,22 @@ class ListingTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       PriceDelta(listing: listing),
+                      if (badge != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badge!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
                       const Spacer(),
                       if (listing.isRemoved) const RemovedChip(),
                     ],

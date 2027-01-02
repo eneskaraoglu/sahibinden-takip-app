@@ -232,3 +232,29 @@ $table
 <footer><a href="/ilan/vasita-otomobil-baska-bir-ilan-1999999999/detay">Başka ilan 500.000 TL</a></footer>
 </body></html>""";
 }
+
+/// Paylaşılan favori listesi sayfası örnek alınarak hazırlanmış sayfa: her
+/// satırda başlık, kategori yolu ve fiyat (iki kez: mobil ve masaüstü) var.
+const favoriteListHtml = """
+<html lang="tr"><head><title>Favori İlanlar</title></head><body>
+<div class="favorite-classifieds"><h1>Araba</h1>
+<table>
+ <thead><tr><td width="130"></td><td class="align-left">İlan Başlığı</td><td width="140">Fiyat</td><td width="140"></td></tr></thead>
+ <tbody>
+  <tr class="active" data-id="1351889052">
+   <td class="align-top"><a class="classified-img" target="_blank" href="/ilan/vasita-arazi-suv-pickup-opel-2025-opel-frontera-1351889052/detay"><img src="https://i0.shbdn.com/photos/88/90/52/thmb_1351889052teh.jpg"></a></td>
+   <td class="align-left"><a class="classified-title" target="_blank" href="/ilan/vasita-arazi-suv-pickup-opel-2025-opel-frontera-1351889052/detay">2025 OPEL FRONTERA 1.2 HYBRİD GS</a>
+    <ul class="breadcrumb"><li>Vasıta</li><li>Arazi, SUV &amp; Pickup</li><li>Opel</li><li>Frontera</li><li>1.2 T</li><li>GS</li></ul>
+    <div class="mobile-only disable"><p class="classified-status">Yayında</p><p class="price">1.695.000<span> TL</span></p></div></td>
+   <td><p class="price">1.695.000<span> TL</span></p></td><td><p class="classified-status">Yayında</p></td>
+  </tr>
+  <tr class="active" data-id="1359637517">
+   <td class="align-top"><a class="classified-img" target="_blank" href="/ilan/vasita-otomobil-audi-hatasiz-boyasiz-1359637517/detay"><img src="https://i0.shbdn.com/photos/63/75/17/thmb_1359637517abc.jpg"></a></td>
+   <td class="align-left"><a class="classified-title" target="_blank" href="/ilan/vasita-otomobil-audi-hatasiz-boyasiz-1359637517/detay">HATASIZ BOYASIZ</a>
+    <ul class="breadcrumb"><li>Vasıta</li><li>Otomobil</li><li>Audi</li><li>A3</li><li>A3 Sportback</li><li>30 TDI</li><li>Sport</li></ul>
+    <div class="mobile-only disable"><p class="classified-status">Yayında</p><p class="price">1.795.000<span> TL</span></p></div></td>
+   <td><p class="price">1.795.000<span> TL</span></p></td><td><p class="classified-status">Yayında</p></td>
+  </tr>
+ </tbody>
+</table></div>
+</body></html>""";

@@ -32,6 +32,29 @@ class AttributeGroup {
       : value.split(separator).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
 }
 
+/// Araç ilanlarında kategori yolu markayı ve modeli taşır:
+/// "Vasıta > Otomobil > Audi > A3 > A3 Sportback > 30 TDI > Sport".
+/// Liste sayfalarında özellik tablosu olmadığı için marka ve model buradan
+/// okunur. Araç kategorisi değilse null döner.
+({String brand, String? series, String? model})? vehicleFromCategory(String? category) {
+  if (category == null) return null;
+  final parts = category.split(' > ');
+  if (parts.length < 3 || parts.first != 'Vasıta') return null;
+  return (
+    brand: parts[2],
+    series: parts.length > 3 ? parts[3] : null,
+    model: parts.length > 4 ? parts.sublist(4).join(' ') : null,
+  );
+}
+
+/// Marka, seri ve modelden gösterilecek ad. Model çoğu zaman seri adını da
+/// içerir ("A3" + "A3 Sportback"): tekrar etmesin.
+String? vehicleDisplayName(String? brand, String? series, String? model) {
+  final showSeries = series != null && !(model?.startsWith(series) ?? false);
+  final name = [brand, if (showSeries) series, model].whereType<String>().join(' ');
+  return name.isEmpty ? null : name;
+}
+
 /// Bir ilan fotoğrafı. [key] boyut ön eki (x5_, thmb_ ...) atılmış dosya adıdır
 /// ve fotoğrafın kimliği olarak kullanılır.
 class PhotoRef {

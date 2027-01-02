@@ -393,6 +393,115 @@ void main() {
     expect(await repo.listListings(), hasLength(2));
   });
 
+  test('marka ve seriye göre gruplar, fiyat aralığını ve ortalamayı verir', () async {
+    Future<void> add(String id, String? brand, String? series, int? price, {String currency = 'TL'}) async {
+      await repo.applyCapture(
+        ParsedListing(
+          id: id,
+          isDetail: brand != null,
+          title: 'İlan $id',
+          price: price,
+          currency: currency,
+          attributes: brand == null ? null : {'Marka': brand, 'Seri': ?series, 'Model': '1.5'},
+        ),
+        now: day(int.parse(id.substring(9))),
+      );
+    }
+
+    await add('1000000001', 'Suzuki', 'S-Cross', 1675000);
+    await add('1000000002', 'Suzuki', 'S-Cross', 1285000);
+    await add('1000000003', 'Suzuki', 'S-Cross', 1520000);
+    await add('1000000004', 'Audi', 'A3', 1795000);
+    await add('1000000005', 'Çelik', null, null);
+    await add('1000000006', null, null, 900000); // arama listesinden, markası bilinmiyor
+    await add('1000000007', 'Suzuki', 'S-Cross', 1100000); // yayından kalkacak
+    await add('1000000008', 'Suzuki', 'S-Cross', 50000, currency: 'EUR');
+    await add('1000000009', 'Suzuki', 'Vitara', 1400000);
+    await repo.markRemoved('1000000007');
+
+    final groups = groupListings(await repo.listListings());
+    expect([for (final g in groups) g.name], ['Audi A3', 'Çelik', 'Suzuki S-Cross', 'Suzuki Vitara', null]);
+
+    final cross = groups[2];
+    // Grup içinde fiyata göre; kaldırılan ve başka para birimindeki ilanlar da listede.
+    expect([for (final l in cross.listings) l.id.substring(9)], ['8', '7', '2', '3', '1']);
+    // Özet yalnızca yayındaki TL ilanlardan.
+    expect((cross.currency, cross.minPrice, cross.maxPrice, cross.averagePrice), ('TL', 1285000, 1675000, 1493333));
+    expect(cross.hasRange, isTrue);
+    expect([for (final l in cross.listings) if (cross.isCheapest(l)) l.id.substring(9)], ['2']);
+    expect([for (final l in cross.listings) if (cross.isPriciest(l)) l.id.substring(9)], ['1']);
+
+    // Tek ilanlı grupta aralık yoktur, kimse işaretlenmez.
+    final audi = groups[0];
+    expect((audi.minPrice, audi.maxPrice, audi.averagePrice, audi.hasRange), (1795000, 1795000, 1795000, false));
+    expect(audi.isCheapest(audi.listings.single), isFalse);
+
+    // Fiyatı olmayan grupta özet boş kalır.
+    expect((groups[1].minPrice, groups[1].currency), (null, null));
+    expect(groups.last.listings.single.id, '1000000006');
+  });
+
+  test('grup adı kategori yolundaki seriden alınır', () async {
+    Future<String?> groupOf(String id, Map<String, String> attributes, String? category) async {
+      await repo.applyCapture(
+        ParsedListing(id: id, isDetail: true, price: 100, attributes: attributes, category: category),
+        now: t0,
+      );
+      return (await repo.getListing(id))!.modelGroup;
+    }
+
+    // "Seri" alanı motoru da içerse, hiç olmasa da aynı seri aynı gruba düşer.
+    expect(
+      await groupOf('1000000001', {'Marka': 'Peugeot', 'Seri': '3008 1.2 PureTech', 'Model': 'Active Prime'},
+          'Vasıta > Arazi, SUV & Pickup > Peugeot > 3008 > 1.2 PureTech > Active Prime'),
+      'Peugeot 3008',
+    );
+    expect(
+      await groupOf('1000000002', {'Marka': 'Peugeot', 'Seri': '3008', 'Model': '1.2 Allure'},
+          'Vasıta > Arazi, SUV & Pickup > Peugeot > 3008 > 1.2 > Allure'),
+      'Peugeot 3008',
+    );
+    expect(
+      await groupOf('1000000003', {'Marka': 'Citroen', 'Model': 'C3 AirCross 1.2 Max'},
+          'Vasıta > Arazi, SUV & Pickup > Citroen > C3 AirCross > 1.2 > Max'),
+      'Citroen C3 AirCross',
+    );
+    // Kategori yoksa ilandaki alanlara dönülür.
+    expect(await groupOf('1000000004', {'Marka': 'Audi', 'Seri': 'A3'}, null), 'Audi A3');
+    expect(await groupOf('1000000005', {'Marka': 'Audi'}, 'Vasıta > Otomobil > Audi'), 'Audi');
+    expect(await groupOf('1000000006', {'Oda Sayısı': '3+1'}, 'Emlak > Konut'), isNull);
+  });
+
+  test('listeden gelen ilanın markası ve modeli kategori yolundan bilinir', () async {
+    final items = parsePage(favoriteListHtml, 'https://www.sahibinden.com/favori-ilanlar/shared/folder/visit').items;
+    final searchId = await repo.getOrCreateSearch('https://www.sahibinden.com/favori-ilanlar', 'Favori İlanlar');
+
+    // Eski okuyucuyla kaydedilmiş hali: yalnızca fiyat ve link.
+    await repo.applySearchCapture(
+      [ParsedListing(id: '1351889052', isDetail: false, price: 1695000, url: items[0].url)],
+      searchId: searchId,
+      now: t0,
+    );
+    expect((await repo.getListing('1351889052'))!.vehicleName, isNull);
+
+    // Yeni okuyucuyla aynı liste yeniden okununca eksikler tamamlanır, değişiklik sayılmaz.
+    final results = await repo.applySearchCapture(items, searchId: searchId, now: day(1));
+    expect(results.expand((r) => r.changes), isEmpty);
+
+    final opel = (await repo.getListing('1351889052'))!;
+    expect(opel.hasDetail, isFalse);
+    expect(opel.title, '2025 OPEL FRONTERA 1.2 HYBRİD GS');
+    expect(opel.vehicleName, 'Opel Frontera 1.2 T GS');
+    expect(opel.modelGroup, 'Opel Frontera');
+    expect(opel.year, isNull);
+
+    final audi = (await repo.getListing('1359637517'))!;
+    expect(audi.vehicleName, 'Audi A3 Sportback 30 TDI Sport');
+    expect(audi.modelGroup, 'Audi A3');
+
+    expect([for (final g in groupListings(await repo.listListings())) g.name], ['Audi A3', 'Opel Frontera']);
+  });
+
   group('sitenin fiyat tarihçesi', () {
     SitePricePoint sp(int month, int dayNo, int price) =>
         SitePricePoint(DateTime(month == 12 ? 2026 : 2027, month, dayNo), price, 'TL');

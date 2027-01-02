@@ -8,11 +8,16 @@ import 'package:ilan_takip/data/models.dart';
 import 'package:ilan_takip/data/storage.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
-Listing listing({Map<String, String>? attributes, String status = ListingStatus.active}) => Listing(
+Listing listing({
+  Map<String, String>? attributes,
+  String status = ListingStatus.active,
+  String category = 'Vasıta > Otomobil > Skoda',
+}) =>
+    Listing(
       id: '1234567890',
       url: 'https://www.sahibinden.com/ilan/vasita-otomobil-skoda-temiz-aile-araci-1234567890/detay',
       title: 'TEMİZ AİLE ARACI',
-      category: 'Vasıta > Otomobil > Skoda',
+      category: category,
       location: 'Tekirdağ / Çorlu / Önerler Mh.',
       price: 815000,
       currency: 'TL',
@@ -97,7 +102,11 @@ void main() {
 
   test('araç olmayan ilanda genel sorular kullanılır, kaldırılan ilan belirtilir', () {
     final prompt = buildAiPrompt(
-      listing(attributes: {'m² (Brüt)': '120', 'Oda Sayısı': '3+1'}, status: ListingStatus.removed),
+      listing(
+        attributes: {'m² (Brüt)': '120', 'Oda Sayısı': '3+1'},
+        status: ListingStatus.removed,
+        category: 'Emlak > Konut > Satılık > Daire',
+      ),
       [change(6, ChangeField.status, ListingStatus.active, ListingStatus.removed)],
     );
     expect(prompt, startsWith('Aşağıda bir ilanın bilgileri var.'));
@@ -115,7 +124,7 @@ void main() {
     expect(vehicle, startsWith('Bu aracı 3 maddede özetle.\n\n===== İLAN =====\nBaşlık: TEMİZ AİLE ARACI'));
     expect(vehicle, isNot(contains('bilmediğin şeyi uydurma')));
 
-    final generic = buildAiPrompt(listing(attributes: {'Oda Sayısı': '3+1'}), const [], texts: texts);
+    final generic = buildAiPrompt(listing(attributes: {'Oda Sayısı': '3+1'}, category: 'Emlak > Konut'), const [], texts: texts);
     expect(generic, startsWith('${AiPromptTexts.defaultGeneric}\n\n===== İLAN ====='));
   });
 

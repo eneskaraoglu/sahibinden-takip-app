@@ -428,6 +428,29 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
     );
   }
 
+  // 1b) Paylaşılan favori listesi: satırda başlık, fiyat ve kategori yolu var;
+  // konum, yıl ve km yok.
+  for (final row in doc.querySelectorAll('tr[data-id]')) {
+    final id = row.attributes['data-id'];
+    final link = row.querySelector('a.classified-title');
+    if (id == null || link == null || byId.containsKey(id) || !RegExp(r'^\d{8,12}$').hasMatch(id)) continue;
+    final money = parseMoney(row.querySelector('.price')?.text);
+    final path = row.querySelectorAll('ul.breadcrumb li').map((e) => _clean(e.text)).whereType<String>().toList();
+    final category = path.isEmpty ? null : path.join(' > ');
+    final vehicle = vehicleFromCategory(category);
+    byId[id] = ParsedListing(
+      id: id,
+      isDetail: false,
+      url: _resolve(uri, link.attributes['href']),
+      title: _clean(link.text),
+      price: money?.amount,
+      currency: money?.currency,
+      category: category,
+      summary: vehicle == null ? null : vehicleDisplayName(vehicle.brand, vehicle.series, vehicle.model),
+      thumbUrl: _firstPhotoUrl(row.outerHtml),
+    );
+  }
+
   // 2) Yapısal veri (JSON-LD): farklı görünümlerde de bulunur.
   for (final node in jsonLd) {
     final offers = node['offers'];
