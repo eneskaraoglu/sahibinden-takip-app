@@ -299,6 +299,7 @@ class SavedSearch {
     required this.url,
     required this.createdAt,
     this.title,
+    this.note,
     this.lastCapturedAt,
     this.lastCount,
     this.listingCount = 0,
@@ -308,6 +309,7 @@ class SavedSearch {
         id: m['id']! as int,
         url: m['url']! as String,
         title: m['title'] as String?,
+        note: m['note'] as String?,
         createdAt: _date(m['created_at'])!,
         lastCapturedAt: _date(m['last_captured_at']),
         lastCount: m['last_count'] as int?,
@@ -317,6 +319,9 @@ class SavedSearch {
   final int id;
   final String url;
   final String? title;
+
+  /// Kullanıcının yazdığı açıklama: aramanın ne için olduğu.
+  final String? note;
   final DateTime createdAt;
   final DateTime? lastCapturedAt;
   final int? lastCount;

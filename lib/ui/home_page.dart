@@ -352,12 +352,27 @@ class _SearchesTabState extends State<_SearchesTab> {
           child: ListTile(
             leading: const Icon(Icons.manage_search),
             title: Text(s.displayTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text(
-              [
-                '${s.listingCount} ilan',
-                if (s.lastCapturedAt != null) 'son kayıt ${formatDateTime(s.lastCapturedAt!)}',
-              ].join(' · '),
+            isThreeLine: s.note != null,
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Kullanıcının yazdığı açıklama: aramaları birbirinden ayırır.
+                if (s.note != null)
+                  Text(
+                    s.note!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                  ),
+                Text(
+                  [
+                    '${s.listingCount} ilan',
+                    if (s.lastCapturedAt != null) 'son kayıt ${formatDateTime(s.lastCapturedAt!)}',
+                  ].join(' · '),
+                ),
+              ],
             ),
+            onLongPress: () => editSearchDetails(context, s),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => SearchPage(searchId: s.id)),

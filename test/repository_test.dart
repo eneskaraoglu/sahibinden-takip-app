@@ -244,6 +244,7 @@ void main() {
           await db.execute('ALTER TABLE listings DROP COLUMN site_prices_at');
           await db.execute('ALTER TABLE listings DROP COLUMN site_first_price');
           await db.execute('DROP TABLE site_prices');
+          await db.execute('ALTER TABLE searches DROP COLUMN note');
         },
       ),
     );
@@ -271,6 +272,8 @@ void main() {
     final columns = await old.rawQuery('PRAGMA table_info(listings)');
     expect(columns.map((c) => c['name']), containsAll(['detail_version', 'site_prices_at', 'site_first_price']));
     expect(await old.query('site_prices'), isEmpty);
+    final searchColumns = await old.rawQuery('PRAGMA table_info(searches)');
+    expect(searchColumns.map((c) => c['name']), contains('note'));
     await old.close();
     await dir.delete(recursive: true);
   });
@@ -548,6 +551,21 @@ void main() {
     await repo.applyCapture(detail(), now: day(1));
     expect(await missing(), ['1000000001']);
     expect(await repo.listListings(filter: ListingFilter.missingDetail, searchId: searchId), hasLength(1));
+  });
+
+  test('aramaya ad ve açıklama yazılır', () async {
+    final id = await repo.getOrCreateSearch('https://www.sahibinden.com/arama?a=1', 'Arama Sonucu');
+    expect((await repo.getSearch(id))!.note, isNull);
+
+    await repo.editSearch(id, title: '  Frontera ve C3  ', note: ' 1.650.000 TL altı,\n25 bin km altı ');
+    var s = (await repo.getSearch(id))!;
+    expect((s.title, s.note), ('Frontera ve C3', '1.650.000 TL altı,\n25 bin km altı'));
+    expect((await repo.listSearches()).single.note, s.note);
+
+    // Boş ad eldeki adı silmez; boş açıklama açıklamayı siler.
+    await repo.editSearch(id, title: '', note: '   ');
+    s = (await repo.getSearch(id))!;
+    expect((s.title, s.note), ('Frontera ve C3', null));
   });
 
   test('seçilen ilanlar birlikte silinir, diğerlerine dokunulmaz', () async {

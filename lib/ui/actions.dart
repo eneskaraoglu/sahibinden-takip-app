@@ -72,6 +72,52 @@ Future<bool> confirmAndDeleteSearch(BuildContext context, SavedSearch search) as
   return true;
 }
 
+/// Aramanın adını ve açıklamasını düzenleme penceresi.
+Future<void> editSearchDetails(BuildContext context, SavedSearch search) async {
+  final title = TextEditingController(text: search.title ?? '');
+  final note = TextEditingController(text: search.note ?? '');
+  final save = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Aramayı düzenle'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: title,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Ad', hintText: 'Örn. Octavia 2018+ otomatik'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: note,
+              autofocus: (search.note ?? '').isEmpty,
+              minLines: 2,
+              maxLines: 5,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Açıklama',
+                hintText: 'Bu arama ne için? Örn. 1.650.000 TL altı, 25 bin km altı, 2020 ve sonrası',
+                alignLabelWithHint: true,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Kaydet')),
+      ],
+    ),
+  );
+  if (save == true) {
+    await Services.instance.repo.editSearch(search.id, title: title.text, note: note.text);
+  }
+  title.dispose();
+  note.dispose();
+}
+
 /// Sağa kaydırınca görünen "Sil" zemini.
 class DeleteSwipeBackground extends StatelessWidget {
   const DeleteSwipeBackground({super.key});

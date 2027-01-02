@@ -47,27 +47,6 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Future<void> _rename(SavedSearch search) async {
-    final controller = TextEditingController(text: search.title ?? '');
-    final title = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Aramayı adlandır'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Örn. Octavia 2018+ otomatik'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Vazgeç')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Kaydet')),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (title != null && title.isNotEmpty) await _services.repo.renameSearch(search.id, title);
-  }
-
   Future<void> _delete(SavedSearch search) async {
     if (await confirmAndDeleteSearch(context, search) && mounted) Navigator.of(context).pop();
   }
@@ -93,24 +72,70 @@ class _SearchPageState extends State<SearchPage> {
             PopupMenuButton<String>(
               onSelected: (value) => switch (value) {
                 'bulk' => _bulkUpdate(),
-                'rename' => _rename(search),
+                'edit' => editSearchDetails(context, search),
                 _ => _delete(search),
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'bulk', child: Text('İlanları topluca güncelle')),
-                PopupMenuItem(value: 'rename', child: Text('Yeniden adlandır')),
+                PopupMenuItem(value: 'edit', child: Text('Adı ve açıklamayı düzenle')),
                 PopupMenuItem(value: 'delete', child: Text('Aramayı sil')),
               ],
             ),
           ],
         ],
       ),
-      body: ListingList(
-        searchId: widget.searchId,
-        emptyState: const EmptyState(
-          icon: Icons.manage_search,
-          title: 'Bu aramadan ilan kaydedilmemiş',
-          message: 'Sağ üstteki güncelle düğmesiyle aramayı açıp listedeki ilanları kaydet.',
+      body: Column(
+        children: [
+          if (search != null) _NoteBar(search: search),
+          Expanded(child: _list()),
+        ],
+      ),
+    );
+  }
+
+  Widget _list() {
+    return ListingList(
+      searchId: widget.searchId,
+      emptyState: const EmptyState(
+        icon: Icons.manage_search,
+        title: 'Bu aramadan ilan kaydedilmemiş',
+        message: 'Sağ üstteki güncelle düğmesiyle aramayı açıp listedeki ilanları kaydet.',
+      ),
+    );
+  }
+}
+
+/// Aramanın açıklaması; dokununca düzenlenir. Açıklama yoksa eklemeye çağırır.
+class _NoteBar extends StatelessWidget {
+  const _NoteBar({required this.search});
+
+  final SavedSearch search;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final note = search.note;
+    return Material(
+      color: theme.colorScheme.surfaceContainer,
+      child: InkWell(
+        onTap: () => editSearchDetails(context, search),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  note ?? 'Açıklama ekle: bu arama ne için?',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: note == null ? theme.colorScheme.onSurfaceVariant : null,
+                    fontStyle: note == null ? FontStyle.italic : null,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.edit_note, color: theme.colorScheme.onSurfaceVariant),
+            ],
+          ),
         ),
       ),
     );

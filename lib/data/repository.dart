@@ -6,7 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../parse/parsed.dart';
 import 'models.dart';
 
-const schemaVersion = 4;
+const schemaVersion = 5;
 
 const _createSitePrices = '''
   CREATE TABLE site_prices(
@@ -35,6 +35,10 @@ Future<void> upgradeSchema(Database db, int oldVersion, int newVersion) async {
     await db.execute(_createSitePrices);
     await db.execute('ALTER TABLE listings ADD COLUMN site_prices_at INTEGER');
     await db.execute('ALTER TABLE listings ADD COLUMN site_first_price INTEGER');
+  }
+  if (oldVersion < 5) {
+    // Aramalara kullanıcının yazdığı açıklama.
+    await db.execute('ALTER TABLE searches ADD COLUMN note TEXT');
   }
 }
 
@@ -107,6 +111,7 @@ Future<void> createSchema(Database db, int version) async {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL UNIQUE,
       title TEXT,
+      note TEXT,
       created_at INTEGER NOT NULL,
       last_captured_at INTEGER,
       last_count INTEGER
@@ -780,8 +785,17 @@ class Repository {
       '(SELECT COUNT(*) FROM search_listings sl WHERE sl.search_id = s.id) AS listing_count '
       'FROM searches s $tail';
 
-  Future<void> renameSearch(int id, String title) async {
-    await db.update('searches', {'title': title}, where: 'id = ?', whereArgs: [id]);
+  /// Aramanın adını ve açıklamasını değiştirir. Boş ad verilirse ad olduğu
+  /// gibi kalır; boş açıklama açıklamayı siler.
+  Future<void> editSearch(int id, {required String title, required String note}) async {
+    final name = title.trim();
+    final text = note.trim();
+    await db.update(
+      'searches',
+      {if (name.isNotEmpty) 'title': name, 'note': text.isEmpty ? null : text},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
     _bump();
   }
 
