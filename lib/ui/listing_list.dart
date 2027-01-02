@@ -176,11 +176,13 @@ class _ListingListState extends State<ListingList> {
       );
     }
 
-    // Marka/model sıralamasında ilanlar gruplanır; her grubun başında fiyat özeti durur.
+    // Marka/model sıralamasında ilanlar gruplanır; her grubun başında fiyat
+    // özeti durur. Başlığa dokununca grubun ilanları kapanır ya da açılır.
     final rows = <(ListingGroup, Listing?)>[
       for (final group in groupListings([...items])) ...[
         (group, null),
-        for (final listing in group.listings) (group, listing),
+        if (!_collapsed.contains(_groupKey(group)))
+          for (final listing in group.listings) (group, listing),
       ],
     ];
     return ListView.separated(
@@ -191,7 +193,16 @@ class _ListingListState extends State<ListingList> {
           : const SizedBox.shrink(),
       itemBuilder: (context, i) {
         final (group, listing) = rows[i];
-        if (listing == null) return _GroupHeader(group: group);
+        if (listing == null) {
+          final key = _groupKey(group);
+          return _GroupHeader(
+            group: group,
+            collapsed: _collapsed.contains(key),
+            onTap: () => setState(() {
+              if (!_collapsed.remove(key)) _collapsed.add(key);
+            }),
+          );
+        }
         return _tile(
           context,
           listing,
@@ -204,6 +215,26 @@ class _ListingListState extends State<ListingList> {
       },
     );
   }
+
+  /// Kapatılmış gruplar; sıralama gibi ekranlar arasında korunur.
+  static final _collapsed = <String>{};
+
+  static String _groupKey(ListingGroup group) => group.name ?? '';
+
+  /// Görünen grupların hepsi kapalıysa açar, değilse hepsini kapatır.
+  void _toggleAllGroups(List<Listing> items) {
+    final keys = {for (final group in groupListings([...items])) _groupKey(group)};
+    setState(() {
+      if (_collapsed.containsAll(keys)) {
+        _collapsed.removeAll(keys);
+      } else {
+        _collapsed.addAll(keys);
+      }
+    });
+  }
+
+  bool _allGroupsCollapsed(List<Listing> items) =>
+      items.isNotEmpty && items.every((l) => _collapsed.contains(l.modelGroup ?? ''));
 
   bool get _isFiltered => _filter != ListingFilter.all || _queryController.text.trim().isNotEmpty;
 
@@ -297,21 +328,35 @@ class _ListingListState extends State<ListingList> {
         ),
         if (filtered || sorted)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                [
-                  if (filtered) 'Filtre: ${_filterLabels[_filter]}',
-                  if (_sort == ListingSort.brandModel)
-                    'Modele göre gruplandı, grup içinde fiyata göre'
-                  else if (sorted)
-                    'Sıralama: ${_sort.label}',
-                ].join(' · '),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    [
+                      if (filtered) 'Filtre: ${_filterLabels[_filter]}',
+                      if (_sort == ListingSort.brandModel)
+                        'Modele göre gruplandı'
+                      else if (sorted)
+                        'Sıralama: ${_sort.label}',
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+                if (_sort == ListingSort.brandModel && items.isNotEmpty)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-              ),
+                    onPressed: () => _toggleAllGroups(items),
+                    child: Text(_allGroupsCollapsed(items) ? 'Tümünü aç' : 'Tümünü kapat'),
+                  )
+                else
+                  const SizedBox(height: 28),
+              ],
             ),
           ),
         Expanded(
@@ -330,9 +375,11 @@ class _ListingListState extends State<ListingList> {
 
 /// Marka/model grubunun başlığı: kaç ilan olduğu ve fiyat aralığı.
 class _GroupHeader extends StatelessWidget {
-  const _GroupHeader({required this.group});
+  const _GroupHeader({required this.group, required this.collapsed, required this.onTap});
 
   final ListingGroup group;
+  final bool collapsed;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -346,11 +393,25 @@ class _GroupHeader extends StatelessWidget {
       prices = '${formatPrice(group.minPrice, group.currency)} – ${formatPrice(group.maxPrice, group.currency)}'
           ' · ort. ${formatPrice(group.averagePrice, group.currency)}';
     }
-    return Container(
-      width: double.infinity,
+    return Material(
       color: theme.colorScheme.surfaceContainerHigh,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Column(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(
+            children: [
+              Expanded(child: _summary(theme, prices)),
+              Icon(collapsed ? Icons.expand_more : Icons.expand_less, color: theme.colorScheme.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _summary(ThemeData theme, String? prices) {
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -374,7 +435,6 @@ class _GroupHeader extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
         ],
-      ),
     );
   }
 }
