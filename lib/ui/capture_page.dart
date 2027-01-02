@@ -122,8 +122,19 @@ class _CapturePageState extends State<CapturePage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {
+            // Masaüstü görünümündeki listeden bir ilana geçilirken mobil görünüme
+            // dönülür: donanım ve boya bilgisi yalnızca mobil ilan sayfasından okunur.
+            final target = Uri.tryParse(request.url);
+            if (_desktop &&
+                request.isMainFrame &&
+                target != null &&
+                isSupportedHost(target.host) &&
+                !isSearchResultsUri(target)) {
+              _loadWithView(target, desktop: false);
+              return NavigationDecision.prevent;
+            }
             // Yalnızca web sayfaları: uygulama açmaya çalışan özel şemaları izleme.
-            final scheme = Uri.tryParse(request.url)?.scheme;
+            final scheme = target?.scheme;
             return scheme == 'https' || scheme == 'http' || scheme == 'about'
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
@@ -147,8 +158,38 @@ class _CapturePageState extends State<CapturePage> {
             }
           },
         ),
-      )
-      ..loadRequest(widget.initialUrl);
+      );
+    _web.loadRequest(widget.initialUrl);
+  }
+
+  // ------------------------------------------------------------ görünüm
+
+  /// Site şu an masaüstü görünümünde mi isteniyor?
+  ///
+  /// Görünümü yalnızca kullanıcı menüden değiştirir (tarayıcılardaki "masaüstü
+  /// sitesi iste" seçeneği gibi). Arama sonuçlarının masaüstü tablosunda yıl,
+  /// km ve ilan tarihi de bulunur; mobil listede bunlar yoktur.
+  bool _desktop = false;
+  String? _mobileUserAgent;
+
+  Future<void> _loadWithView(Uri uri, {required bool desktop}) async {
+    try {
+      if (desktop != _desktop) {
+        _mobileUserAgent ??= await _web.getUserAgent();
+        await _web.setUserAgent(desktop ? desktopUserAgent(_mobileUserAgent) : _mobileUserAgent);
+        if (!mounted) return;
+        setState(() => _desktop = desktop);
+      }
+    } catch (e) {
+      debugPrint('Görünüm değiştirilemedi: $e');
+    }
+    await _web.loadRequest(uri);
+  }
+
+  Future<void> _toggleView() async {
+    final url = await _web.currentUrl();
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri != null) await _loadWithView(uri, desktop: !_desktop);
   }
 
   void _setStatus(_Status status, String message, {String? listingId}) {
@@ -295,6 +336,11 @@ class _CapturePageState extends State<CapturePage> {
     final uri = Uri.tryParse(page.url);
     if (uri != null && !isSupportedHost(uri.host)) {
       _setStatus(_Status.notFound, 'Bu sayfa sahibinden.com sayfası değil; kaydedilmedi.');
+    } else if (_lastHtml?.contains('Bağlantınız kontrol ediliyor') ?? false) {
+      _setStatus(
+        _Status.notFound,
+        'Site bağlantını kontrol ediyor. Ekrandaki doğrulamayı tamamla; sayfa açılınca otomatik kaydedilir.',
+      );
     } else if (_lastHtml?.contains(RegExp('type=["\']password["\']')) ?? false) {
       _setStatus(
         _Status.notFound,
@@ -413,14 +459,17 @@ class _CapturePageState extends State<CapturePage> {
     final priceChanges = results.where((r) => r.priceChanged).length;
     final key = 'arama:${page.url}';
     final String message;
-    if (added == 0 && priceChanges == 0 && _sessionMessages.containsKey(key)) {
+    // Yıl yalnızca masaüstü tablodan gelir: geldiyse kullanıcı bilsin.
+    final withYear = page.items.where((i) => i.attributes.containsKey('Yıl')).length;
+    if (added == 0 && priceChanges == 0 && withYear == 0 && _sessionMessages.containsKey(key)) {
       message = _sessionMessages[key]!;
     } else {
       message = [
         '${results.length} ilan kaydedildi',
         if (added > 0) '$added yeni',
         if (priceChanges > 0) '$priceChanges fiyat değişimi',
-        if (added == 0 && priceChanges == 0) 'değişiklik yok',
+        if (added == 0 && priceChanges == 0 && withYear == 0) 'değişiklik yok',
+        if (withYear > 0) '$withYear ilanın yıl ve km bilgisi alındı',
       ].join(' · ');
     }
     _sessionMessages[key] = message;
@@ -602,9 +651,13 @@ class _CapturePageState extends State<CapturePage> {
               onPressed: _web.reload,
             ),
             PopupMenuButton<String>(
-              onSelected: (_) => _shareHtml(),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'html', child: Text('Sayfayı HTML olarak paylaş (tanılama)')),
+              onSelected: (value) => value == 'view' ? _toggleView() : _shareHtml(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'view',
+                  child: Text(_desktop ? 'Mobil görünüme geç' : 'Masaüstü görünümüne geç'),
+                ),
+                const PopupMenuItem(value: 'html', child: Text('Sayfayı HTML olarak paylaş (tanılama)')),
               ],
             ),
           ],

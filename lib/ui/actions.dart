@@ -27,6 +27,33 @@ Future<bool> confirmAndDeleteListing(BuildContext context, Listing listing) asyn
   return true;
 }
 
+/// Onay alıp seçilen ilanları tüm kayıtları ve dosyalarıyla siler. Silindiyse
+/// true döner.
+Future<bool> confirmAndDeleteListings(BuildContext context, Set<String> ids) async {
+  if (ids.isEmpty) return false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('${ids.length} ilan silinsin mi?'),
+      content: const Text(
+        'Seçilen ilanların kayıtlı tüm bilgileri, fiyat geçmişi ve indirilen fotoğrafları '
+        'telefondan kalıcı olarak silinir. Bu işlem geri alınamaz.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text('${ids.length} ilanı sil')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  final services = Services.instance;
+  await services.repo.deleteListings(ids);
+  for (final id in ids) {
+    await services.storage.deleteListingFiles(id);
+  }
+  return true;
+}
+
 /// Onay alıp arama kaydını siler. Silindiyse true döner.
 Future<bool> confirmAndDeleteSearch(BuildContext context, SavedSearch search) async {
   final ok = await showDialog<bool>(

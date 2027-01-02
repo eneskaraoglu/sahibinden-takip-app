@@ -22,6 +22,33 @@ void main() {
       expect(link.uri.scheme, 'https');
     });
 
+    test('arama sonucu sayfalarını tanır', () {
+      bool search(String url) => isSearchResultsUri(Uri.parse(url));
+      expect(search('https://www.sahibinden.com/arama?category=257537&price_max=1650000'), isTrue);
+      expect(search('https://www.sahibinden.com/arazi-suv-pickup-opel-grandland#/'), isTrue);
+      expect(search('https://www.sahibinden.com/skoda-octavia?pagingOffset=20'), isTrue);
+      expect(search(detailUrl), isFalse);
+      expect(search(priceHistoryUrl), isFalse);
+      expect(search('https://www.sahibinden.com/'), isFalse);
+      expect(search('https://www.sahibinden.com/favori-ilanlar/shared/folder/visit?token=abc'), isFalse);
+      expect(search('https://secure.sahibinden.com/login'), isFalse);
+      expect(search('https://banaozel.sahibinden.com/favori-ilanlar'), isFalse);
+      expect(search('https://shbd.io/s/AbCd1234'), isFalse);
+    });
+
+    test('telefonun tarayıcı kimliğinden masaüstü karşılığını üretir', () {
+      expect(
+        desktopUserAgent('Mozilla/5.0 (Linux; Android 9; LG-H930 Build/PKQ1.190522.001; wv) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.179 Mobile Safari/537.36'),
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.7204.179 Safari/537.36',
+      );
+      for (final unknown in [null, '', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)']) {
+        final ua = desktopUserAgent(unknown);
+        expect(ua, contains('X11; Linux x86_64'));
+        expect(ua, isNot(contains('Mobile')));
+      }
+    });
+
     test('kısa linkin türü sayfa açılana kadar bilinmez', () {
       final link = parseSharedText('https://shbd.io/s/AbCd1234')!;
       expect(link.kind, LinkKind.unknown);
@@ -218,6 +245,54 @@ void main() {
       const html = '<html><body><a href="/ilan/x-9999999999/detay">Benzer 500.000 TL</a></body></html>';
       expect(parsePage(html, detailUrl).kind, PageKind.unknown);
     });
+  });
+
+  test('mobil arama listesinden başlık, konum, marka/model ve km okunur', () {
+    final page = parsePage(mobileSearchHtml, 'https://www.sahibinden.com/arazi-suv-pickup-opel-grandland');
+    expect(page.kind, PageKind.search);
+    expect(page.items.map((e) => e.id), ['1359708354', '1358271046']);
+
+    final first = page.items[0];
+    expect(first.isDetail, isFalse);
+    expect(first.title, 'İLK ELDEN GARANTİLİ CAM TAVAN CARPLAY'); // görünmez tire atılır
+    expect(first.price, 1989900);
+    expect(first.currency, 'TL');
+    expect(first.location, 'İstanbul / Ataşehir');
+    expect(first.url, 'https://www.sahibinden.com/ilan/vasita-arazi-suv-pickup-opel-ilk-elden-garantili-1359708354/detay');
+    expect(first.category, 'Vasıta > Arazi, SUV & Pickup > Opel > Grandland > 1.2 T > Edition');
+    expect(first.attributes, {
+      'Marka': 'Opel',
+      'Seri': 'Grandland',
+      'Model': '1.2 T Edition',
+      'KM': '24.229',
+      'Renk': 'Beyaz',
+      'Vites': 'Otomatik',
+    });
+    expect(first.summary, 'Opel Grandland 1.2 T Edition · 24.229 km');
+    expect(first.thumbUrl, contains('1359708354d6d'));
+
+    final second = page.items[1];
+    expect(second.location, 'Balıkesir / Havran');
+    expect(second.attributes['Model'], '1.2 T GS');
+    expect(second.attributes['KM'], '111.000');
+    expect(second.attributes.containsKey('Renk'), isFalse); // boş değer yazılmaz
+  });
+
+  test('masaüstü arama tablosunda değerler sütun başlıklarıyla eşleşir', () {
+    final page = parsePage(desktopSearchHtml, 'https://www.sahibinden.com/arazi-suv-pickup');
+    final item = page.items.single;
+    expect(item.title, '2024 ÇIKIŞLI CHERY BOYASIZ');
+    expect(item.price, 1659901);
+    expect(item.location, 'Antalya / Muratpaşa');
+    expect(item.attributes, {
+      'Marka': 'Chery',
+      'Seri': 'Tiggo 7 Pro',
+      'Model': '1.6 T-GDI',
+      'Yıl': '2023',
+      'KM': '75.000',
+      'İlan Tarihi': '02 Ocak 2027',
+    });
+    expect(item.summary, 'Chery Tiggo 7 Pro 1.6 T-GDI · 2023 · 75.000 km');
   });
 
   test('paylaşılan favori listesinden başlığı, fiyatı, marka ve modeli okur', () {

@@ -441,6 +441,25 @@ void main() {
     expect(groups.last.listings.single.id, '1000000006');
   });
 
+  test('seçilen ilanlar birlikte silinir, diğerlerine dokunulmaz', () async {
+    for (final id in ['1000000001', '1000000002', '1000000003']) {
+      await repo.applyCapture(ParsedListing(id: id, isDetail: true, price: 100, title: 'İlan $id'), now: t0);
+      await repo.applyCapture(ParsedListing(id: id, isDetail: true, price: 90, title: 'İlan $id'), now: day(1));
+      await repo.importSitePrices(id, [SitePricePoint(DateTime(2026, 12, 20), 110, 'TL')], now: day(2));
+    }
+    var notified = 0;
+    repo.revision.addListener(() => notified++);
+
+    await repo.deleteListings(['1000000001', '1000000003', '1999999999']);
+
+    expect(notified, 1);
+    expect([for (final l in await repo.listListings()) l.id], ['1000000002']);
+    for (final table in ['changes', 'snapshots', 'site_prices']) {
+      final rows = await db.query(table, columns: ['listing_id'], distinct: true);
+      expect([for (final r in rows) r['listing_id']], ['1000000002'], reason: table);
+    }
+  });
+
   test('grup adı kategori yolundaki seriden alınır', () async {
     Future<String?> groupOf(String id, Map<String, String> attributes, String? category) async {
       await repo.applyCapture(
@@ -470,6 +489,60 @@ void main() {
     expect(await groupOf('1000000004', {'Marka': 'Audi', 'Seri': 'A3'}, null), 'Audi A3');
     expect(await groupOf('1000000005', {'Marka': 'Audi'}, 'Vasıta > Otomobil > Audi'), 'Audi');
     expect(await groupOf('1000000006', {'Oda Sayısı': '3+1'}, 'Emlak > Konut'), isNull);
+  });
+
+  test('listeden gelen yıl ve km saklanır; ilan sayfası açılınca sayfadakiler esas olur', () async {
+    final searchId = await repo.getOrCreateSearch('https://www.sahibinden.com/skoda-octavia', 'Octavia');
+    ParsedListing row({String km = '240.000', String? color}) => ParsedListing(
+          id: '1234567890',
+          isDetail: false,
+          title: 'TEMİZ AİLE ARACI',
+          price: 865000,
+          location: 'Tekirdağ / Çorlu',
+          attributes: {'Marka': 'Skoda', 'Seri': 'Octavia', 'Model': '1.6 TDI', 'Yıl': '2018', 'KM': km, 'Renk': ?color},
+        );
+
+    await repo.applySearchCapture([row()], searchId: searchId, now: t0);
+    var l = (await repo.getListing('1234567890'))!;
+    expect(l.hasDetail, isFalse);
+    expect((l.vehicleName, l.year, l.km, l.location), ('Skoda Octavia 1.6 TDI', 2018, 240000, 'Tekirdağ / Çorlu'));
+
+    // Liste yeniden okununca yeni bilgiler eklenir ama liste farkları değişiklik sayılmaz.
+    final again = await repo.applySearchCapture([row(km: '241.500', color: 'Beyaz')], searchId: searchId, now: day(1));
+    expect(again.single.changes, isEmpty);
+    l = (await repo.getListing('1234567890'))!;
+    expect((l.km, l.attributes['Renk']), (241500, 'Beyaz'));
+
+    // Masaüstü tablodaki daha kısa model adı, mobil listeden gelen ayrıntılı adı ezmez.
+    await repo.applySearchCapture(
+      [
+        ParsedListing(
+          id: '1234567890',
+          isDetail: false,
+          price: 865000,
+          attributes: {'Model': '1.6', 'KM': '241.500', 'İlan Tarihi': '01 Ocak 2027'},
+        ),
+      ],
+      searchId: searchId,
+      now: day(1),
+    );
+    l = (await repo.getListing('1234567890'))!;
+    expect((l.attributes['Model'], l.attributes['İlan Tarihi'], l.year), ('1.6 TDI', '01 Ocak 2027', 2018));
+
+    // İlk ilan sayfası kaydı: listedeki değerlerle farklar değişiklik değildir.
+    final first = await repo.applyCapture(detail(km: '245.000'), now: day(2));
+    expect(first.changes, isEmpty);
+    l = (await repo.getListing('1234567890'))!;
+    expect(l.hasDetail, isTrue);
+    expect(l.km, 245000);
+    expect(l.attributes['Model'], '1.6 TDI Optimal');
+    expect(l.attributes.containsKey('Renk'), isFalse);
+
+    // Bundan sonra liste özelliklere dokunmaz; gerçek değişiklik ilan sayfasından izlenir.
+    await repo.applySearchCapture([row(km: '1')], searchId: searchId, now: day(3));
+    expect((await repo.getListing('1234567890'))!.km, 245000);
+    final later = await repo.applyCapture(detail(km: '250.000'), now: day(4));
+    expect(later.changes.map((c) => c.field), ['attr:KM']);
   });
 
   test('listeden gelen ilanın markası ve modeli kategori yolundan bilinir', () async {

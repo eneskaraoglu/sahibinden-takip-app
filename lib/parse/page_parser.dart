@@ -15,7 +15,9 @@ import '../core/money.dart';
 import 'parsed.dart';
 
 final _photoRe = RegExp(
-  r'(https?://[a-z0-9.\-]*shbdn\.com/photos/(?:\d+/)+)(?:[a-z0-9]+_)?(\d{6,}[a-z0-9]*)\.(?:jpe?g|png|webp|avif)',
+  // Fotoğraflar iki sunucudan gelir: i0.shbdn.com ve (mobil listede) image5.sahibinden.com.
+  r'(https?://(?:[a-z0-9.\-]*shbdn\.com|image\d*\.sahibinden\.com)/photos/(?:\d+/)+)'
+  r'(?:[a-z0-9]+_)?(\d{6,}[a-z0-9]*)\.(?:jpe?g|png|webp|avif)',
   caseSensitive: false,
 );
 
@@ -395,26 +397,62 @@ bool _looksRemoved(Document doc) {
 
 // ---------------------------------------------------------------- arama listesi
 
+/// Mobil listede kategori yolu satır linkinin tıklama bilgisinde durur:
+/// "CategoryBreadcrumb{id=5034, label=Opel}".
+final _breadcrumbLabelRe = RegExp(r'label=([^}]*)\}');
+
+/// Listedeki yapısal veriden (JSON-LD) km, renk ve vitesi ekler; satırdan
+/// okunmuş değerlerin üzerine yazmaz.
+void _addStructuredAttributes(ParsedListing p, Map<String, dynamic> node) {
+  final mileage = node['mileageFromOdometer'];
+  final first = mileage is List && mileage.isNotEmpty ? mileage.first : mileage;
+  final km = int.tryParse((first is Map ? first['value'] : first)?.toString() ?? '');
+  if (km != null) p.attributes.putIfAbsent('KM', () => _groupThousands(km));
+  final color = _clean(node['color']?.toString());
+  if (color != null) p.attributes.putIfAbsent('Renk', () => color);
+  final gear = _clean(node['vehicleTransmission']?.toString());
+  if (gear != null) p.attributes.putIfAbsent('Vites', () => gear);
+}
+
+/// 24229 -> "24.229" (ilan sayfasındaki yazımla aynı).
+String _groupThousands(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => '.');
+
 List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynamic>> jsonLd) {
   final byId = <String, ParsedListing>{};
 
-  // 1) Masaüstü tablo görünümü.
+  // 1) Masaüstü tablo görünümü. Sütun başlıkları (Marka, Seri, Model, Yıl, KM
+  // ...) aramaya göre değişir; değerler başlıklarla sırasından eşleştirilir.
+  List<String?>? headers;
   for (final row in doc.querySelectorAll('tr.searchResultsItem')) {
     final id = row.attributes['data-id'];
     if (id == null || !RegExp(r'^\d{8,12}$').hasMatch(id)) continue; // reklam satırı
+    headers ??= [
+      for (final cell in row.parent?.parent?.querySelector('thead tr')?.children ?? const <Element>[])
+        _clean(cell.text),
+    ];
+    final cells = row.children;
+    final labeled = headers.length == cells.length;
+    final attributes = <String, String>{};
+    final tags = <String>[];
+    final others = <String>[];
+    for (var i = 0; i < cells.length; i++) {
+      final isTag = cells[i].classes.contains('searchResultsTagAttributeValue');
+      if (!isTag && !cells[i].classes.contains('searchResultsAttributeValue')) continue;
+      final value = _clean(cells[i].text);
+      if (value == null) continue;
+      (isTag ? tags : others).add(value);
+      final label = labeled ? headers[i] : null;
+      if (label != null) attributes[label] = value;
+    }
+    final dateEl = row.querySelector('.searchResultsDateValue');
+    final date = dateEl == null ? null : _clean(_blockText(dateEl).replaceAll('\n', ' '));
+    if (date != null) attributes['İlan Tarihi'] = date;
+
     final link = row.querySelector('a.classifiedTitle') ?? row.querySelector('a[href*="/ilan/"]');
     final money = parseMoney(row.querySelector('.searchResultsPriceValue')?.text);
     final locEl = row.querySelector('.searchResultsLocationValue');
-    final tags = row
-        .querySelectorAll('td.searchResultsTagAttributeValue')
-        .map((e) => _clean(e.text))
-        .whereType<String>()
-        .join(' ');
-    final others = row
-        .querySelectorAll('td.searchResultsAttributeValue')
-        .map((e) => _clean(e.text))
-        .whereType<String>();
-    final summary = [if (tags.isNotEmpty) tags, ...others].join(' · ');
+    // Başlıklar okunamadıysa değerler etiketsiz, yalnızca özet olarak saklanır.
+    final plain = [if (tags.isNotEmpty) tags.join(' '), ...others].join(' · ');
     byId[id] = ParsedListing(
       id: id,
       isDetail: false,
@@ -423,8 +461,41 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
       price: money?.amount,
       currency: money?.currency,
       location: locEl == null ? null : _blockText(locEl).replaceAll('\n', ' / '),
-      summary: summary.isEmpty ? null : summary,
+      summary: labeled || plain.isEmpty ? null : plain,
       thumbUrl: _firstPhotoUrl(row.outerHtml),
+      attributes: labeled ? attributes : null,
+    );
+  }
+
+  // 1a) Mobil liste: başlık, fiyat, il/ilçe ve kategori yolu (marka, seri,
+  // model) satırdadır; km ve renk aşağıda yapısal veriden eklenir. Yıl yoktur.
+  for (final row in doc.querySelectorAll('li.search-result-item[data-id]')) {
+    final id = row.attributes['data-id']!;
+    if (byId.containsKey(id) || !RegExp(r'^\d{8,12}$').hasMatch(id)) continue;
+    final link = row.querySelector('a.search-classified-link') ?? row.querySelector('a[href*="/ilan/"]');
+    final money = parseMoney(row.querySelector('.item-price')?.text);
+    final path = [
+      for (final m in _breadcrumbLabelRe.allMatches(link?.attributes['s-click'] ?? '')) ?_clean(m.group(1)),
+    ];
+    final category = path.isEmpty ? null : path.join(' > ');
+    final vehicle = vehicleFromCategory(category);
+    final place = _clean(row.querySelector('.item-location')?.text);
+    byId[id] = ParsedListing(
+      id: id,
+      isDetail: false,
+      url: _resolve(uri, link?.attributes['href']),
+      // Uzun başlıklarda satır bölme için görünmez tire (U+00AD) bulunur.
+      title: _clean(row.querySelector('.item-title')?.text.replaceAll('\u00AD', '')),
+      price: money?.amount,
+      currency: money?.currency,
+      location: place?.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).join(' / '),
+      category: category,
+      thumbUrl: _firstPhotoUrl(row.outerHtml),
+      attributes: {
+        if (vehicle != null) 'Marka': vehicle.brand,
+        if (vehicle?.series != null) 'Seri': vehicle!.series!,
+        if (vehicle?.model != null) 'Model': vehicle!.model!,
+      },
     );
   }
 
@@ -479,7 +550,9 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
         summary: summary.isEmpty ? null : summary,
         thumbUrl: imageUrl == null ? null : _firstPhotoUrl(imageUrl),
       );
+      _addStructuredAttributes(byId[id]!, node);
     } else {
+      _addStructuredAttributes(existing, node);
       existing.url ??= _resolve(uri, offerUrl);
       existing.title ??= _clean(node['name']?.toString());
       if (existing.price == null && money != null) {
@@ -490,6 +563,9 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
     }
   }
 
+  for (final p in byId.values) {
+    if (p.attributes.isNotEmpty) p.summary ??= summarizeAttributes(p.attributes, p.category);
+  }
   if (byId.isNotEmpty) return byId.values.toList();
 
   // 3) Son çare: ilan linklerinden ve çevrelerindeki fiyat metninden oku.

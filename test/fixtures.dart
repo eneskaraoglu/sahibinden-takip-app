@@ -258,3 +258,71 @@ const favoriteListHtml = """
  </tbody>
 </table></div>
 </body></html>""";
+
+/// Mobil arama sonucu sayfası örnek alınarak hazırlanmış sayfa: satırda
+/// başlık, fiyat, il/ilçe ve kategori yolu; km ve renk yapısal veride.
+const mobileSearchHtml = """
+<html lang="tr"><head><title>Opel Grandland Fiyatları &amp; Modelleri sahibinden.com'da</title>
+<script type="application/ld+json">
+[{"@context":"https://schema.org","@type":"Vehicle","brand":{"@type":"brand","name":"Opel"},"color":"Beyaz",
+  "description":"Opel / Grandland / 1.2 T / Edition / İLK ELDEN GARANTİLİ sahibinden.comda - 1359708354",
+  "mileageFromOdometer":[{"@type":"QuantitativeValue","unitCode":"KMH","value":"24229"}],
+  "name":"İLK ELDEN GARANTİLİ CAM TAVAN CARPLAY",
+  "offers":{"@type":"Offer","price":"1989900","priceCurrency":"TRY","url":"/ilan/vasita-arazi-suv-pickup-opel-ilk-elden-garantili-1359708354/detay"},
+  "sku":"1359708354","vehicleEngine":{"@type":"EngineSpecification","name":"1.2 T"},"vehicleTransmission":"Otomatik"},
+ {"@context":"https://schema.org","@type":"Vehicle","brand":{"@type":"brand","name":"Opel"},"color":"",
+  "mileageFromOdometer":[{"@type":"QuantitativeValue","unitCode":"KMH","value":"111000"}],
+  "name":"YENİ KASA Opel Grandland",
+  "offers":{"@type":"Offer","price":"1900000","priceCurrency":"TRY","url":"/ilan/vasita-arazi-suv-pickup-opel-yeni-kasa-1358271046/detay"},
+  "sku":"1358271046","vehicleTransmission":"Otomatik"}]
+</script></head><body>
+<ul class="search-results">
+ <li data-id="1359708354" class="search-result-item searchResultsRowClass has-store-badge">
+  <a s-click="generateEdrAndRedirect('/ilan/vasita-arazi-suv-pickup-opel-ilk-elden-garantili-1359708354/detay', '[CategoryBreadcrumb{id=3517, label=Vasıta}, CategoryBreadcrumb{id=3531, label=Arazi, SUV &amp; Pickup}, CategoryBreadcrumb{id=5034, label=Opel}, CategoryBreadcrumb{id=248727, label=Grandland}, CategoryBreadcrumb{id=248728, label=1.2 T}, CategoryBreadcrumb{id=248730, label=Edition}]')"
+     data-classified-id="1359708354" href="/ilan/vasita-arazi-suv-pickup-opel-ilk-elden-garantili-1359708354/detay" class="search-classified-link mui-btn">
+   <div class="thumb"><picture class="s-picture"><img class="s-image" src="https://image5.sahibinden.com/photos/70/83/54/thmb_1359708354d6d.jpg"></picture></div>
+   <h2 class="item-title">
+        İLK ELDEN GARANTİLİ CAM TAVAN CARPL&shy;AY</h2>
+   <div class="badge"><img src="https://sm.shbdn.com/assets/common/store/badge/vehiclePremium.png" alt="Rozet"></div>
+   <div class="item-price"><span> 1.989.900 TL</span></div>
+   <div class="item-container"><h4 class="item-location">
+        İstanbul, Ataşehir</h4></div>
+  </a>
+ </li>
+ <li class="search-result-item native-ad"><a href="https://ornek.com">Reklam 99.000 TL</a></li>
+ <li data-id="1358271046" class="search-result-item searchResultsRowClass">
+  <a s-click="generateEdrAndRedirect('/ilan/vasita-arazi-suv-pickup-opel-yeni-kasa-1358271046/detay', '[CategoryBreadcrumb{id=3517, label=Vasıta}, CategoryBreadcrumb{id=3531, label=Arazi, SUV &amp; Pickup}, CategoryBreadcrumb{id=5034, label=Opel}, CategoryBreadcrumb{id=248727, label=Grandland}, CategoryBreadcrumb{id=248728, label=1.2 T}, CategoryBreadcrumb{id=251965, label=GS}]')"
+     href="/ilan/vasita-arazi-suv-pickup-opel-yeni-kasa-1358271046/detay" class="search-classified-link mui-btn">
+   <h2 class="item-title">YENİ KASA Opel Grandland</h2>
+   <div class="item-price"><span> 1.900.000 TL</span></div>
+   <div class="item-container"><h4 class="item-location">Balıkesir, Havran</h4></div>
+  </a>
+ </li>
+</ul></body></html>""";
+
+/// Masaüstü arama tablosu, sütun başlıklarıyla: değerler başlıklarla sıradan eşleşir.
+const desktopSearchHtml = """
+<html><head><title>Arazi, SUV &amp; Pickup Fiyatları</title></head><body>
+<table id="searchResultsTable">
+ <thead><tr>
+  <td class="searchResultsFirstColumn"></td><td>Marka</td><td>Seri</td><td>Model</td>
+  <td class="searchResultsTitleFullWidth">İlan Başlığı</td><td><a title="Sıralama değiştir">Yıl</a></td><td>KM</td>
+  <td class="searchResultsPriceHeader">Fiyat</td><td class="searchResultsDateHeader">İlan Tarihi</td>
+  <td class="searchResultsLastColumn searchResultsLocationHeader">İl / İlçe</td><td class="searchResultsIgnoredColumn"></td>
+ </tr></thead>
+ <tbody>
+  <tr data-id="1350000001" class="searchResultsItem">
+   <td class="searchResultsLargeThumbnail"><a href="/ilan/vasita-arazi-suv-pickup-chery-boyasiz-1350000001/detay"><img src="https://i0.shbdn.com/photos/00/00/01/lthmb_1350000001abc.jpg"></a></td>
+   <td class="searchResultsTagAttributeValue"> Chery</td>
+   <td class="searchResultsTagAttributeValue"> Tiggo 7 Pro</td>
+   <td class="searchResultsTagAttributeValue"> 1.6 T-GDI</td>
+   <td class="searchResultsTitleValue"><a class="classifiedTitle" href="/ilan/vasita-arazi-suv-pickup-chery-boyasiz-1350000001/detay"> 2024 ÇIKIŞLI CHERY BOYASIZ</a></td>
+   <td class="searchResultsAttributeValue"> 2023</td>
+   <td class="searchResultsAttributeValue"> 75.000</td>
+   <td class="searchResultsPriceValue"><div><span> 1.659.901 TL</span></div></td>
+   <td class="searchResultsDateValue"><span>02 Ocak</span><br><span>2027</span></td>
+   <td class="searchResultsLocationValue"> Antalya<br>Muratpaşa</td>
+   <td class="ignore-me"></td>
+  </tr>
+ </tbody>
+</table></body></html>""";

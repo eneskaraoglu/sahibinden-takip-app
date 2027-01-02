@@ -255,7 +255,7 @@ class Repository {
         'currency': p.price == null ? null : (p.currency ?? 'TL'),
         'first_price': p.price,
         'description': p.isDetail ? p.description : null,
-        'attributes': p.isDetail && p.attributes.isNotEmpty ? jsonEncode(p.attributes) : null,
+        'attributes': p.attributes.isNotEmpty ? jsonEncode(p.attributes) : null,
         'thumb_url': p.thumbUrl,
         'status': ListingStatus.active,
         'has_detail': p.isDetail ? 1 : 0,
@@ -303,6 +303,18 @@ class Repository {
       if (p.thumbUrl != null && old.thumbUrl == null) update['thumb_url'] = p.thumbUrl;
       if (p.location != null && old.location == null) update['location'] = p.location;
 
+      // İlan sayfası hiç açılmadıysa listeden gelen bilgiler (yıl, km ...)
+      // saklanır; açıldıysa sayfadaki özellikler esastır, liste onları değiştirmez.
+      if (!p.isDetail && !old.hasDetail && p.attributes.isNotEmpty) {
+        final merged = {...old.attributes};
+        p.attributes.forEach((key, value) {
+          // Aynı bilginin daha kısa hali (masaüstü tabloda model "1.2 T", mobil
+          // listede "1.2 T GS") eldeki daha ayrıntılı değerin üzerine yazılmaz.
+          if (!(merged[key]?.startsWith(value) ?? false)) merged[key] = value;
+        });
+        update['attributes'] = jsonEncode(merged);
+      }
+
       if (p.isDetail) {
         final firstDetail = !old.hasDetail;
         update['has_detail'] = 1;
@@ -322,7 +334,9 @@ class Repository {
         if (p.attributes.isNotEmpty) {
           // Hiç ortak özellik adı yoksa ilan değişmemiş, sayfanın dili ya da düzeni
           // değişmiştir (örn. Türkçe yerine İngilizce sayfa): değişiklik sayılmaz.
-          final comparable = old.attributes.keys.any(p.attributes.containsKey);
+          // İlk sayfa kaydından önceki özellikler listeden gelmiştir, onlarla da
+          // karşılaştırılmaz.
+          final comparable = !firstDetail && old.attributes.keys.any(p.attributes.containsKey);
           if (comparable) {
             // İlk sürüm mobil sayfadaki fiyatı "Fiyat" özelliği olarak kaydediyordu;
             // fiyat artık ayrı izlendiği için o eski satır karşılaştırmaya girmez.
@@ -479,12 +493,17 @@ class Repository {
 
   Future<bool> markRemoved(String id, {DateTime? now}) => setStatus(id, ListingStatus.removed, now: now);
 
-  Future<void> deleteListing(String id) async {
+  Future<void> deleteListing(String id) => deleteListings([id]);
+
+  /// İlanları tüm kayıtlarıyla tek işlemde siler (dosyalar ayrıca silinir).
+  Future<void> deleteListings(Iterable<String> ids) async {
     await db.transaction((txn) async {
-      for (final table in const ['snapshots', 'changes', 'photos', 'search_listings', 'site_prices']) {
-        await txn.delete(table, where: 'listing_id = ?', whereArgs: [id]);
+      for (final id in ids) {
+        for (final table in const ['snapshots', 'changes', 'photos', 'search_listings', 'site_prices']) {
+          await txn.delete(table, where: 'listing_id = ?', whereArgs: [id]);
+        }
+        await txn.delete('listings', where: 'id = ?', whereArgs: [id]);
       }
-      await txn.delete('listings', where: 'id = ?', whereArgs: [id]);
     });
     _bump();
   }

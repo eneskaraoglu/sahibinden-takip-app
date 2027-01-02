@@ -63,6 +63,34 @@ String? priceHistoryListingIdFromUri(Uri uri) {
 Uri priceHistoryUri(String listingId) =>
     Uri.parse('https://banaozel.sahibinden.com/ilanlarim/tarihce/$listingId?s=cd');
 
+/// Arama sonucu sayfası mı? Bu sayfaların masaüstü görünümü yıl, km ve ilan
+/// tarihini de içeren bir tablodur; mobil görünümünde bunlar yoktur.
+bool isSearchResultsUri(Uri uri) {
+  final host = uri.host.toLowerCase();
+  if (host != 'sahibinden.com' && host != 'www.sahibinden.com') return false;
+  if (listingIdFromUri(uri) != null || priceHistoryListingIdFromUri(uri) != null) return false;
+  final path = uri.path;
+  if (path.isEmpty || path == '/') return false;
+  // Favori listeleri, giriş ve hesap sayfaları arama sonucu değildir.
+  const other = ['/favori', '/login', '/giris', '/kategori', '/banaozel', '/servisler', '/anasayfa'];
+  return !other.any(path.startsWith);
+}
+
+final _androidPlatformRe = RegExp(r'\(Linux; Android[^)]*\)');
+
+/// Tarayıcıların "masaüstü sitesi iste" seçeneğinin yaptığı gibi, telefonun
+/// tarayıcı kimliğinden masaüstü karşılığını üretir. Tanınmayan bir kimlik
+/// gelirse genel bir masaüstü kimliği döner.
+String desktopUserAgent(String? mobileUserAgent) {
+  const fallback = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+      'Chrome/120.0.0.0 Safari/537.36';
+  if (mobileUserAgent == null || !_androidPlatformRe.hasMatch(mobileUserAgent)) return fallback;
+  return mobileUserAgent
+      .replaceFirst(_androidPlatformRe, '(X11; Linux x86_64)')
+      .replaceFirst(RegExp(r' Version/[\d.]+'), '')
+      .replaceFirst(' Mobile Safari/', ' Safari/');
+}
+
 LinkKind kindOfUri(Uri uri) {
   if (isShortLinkHost(uri.host)) return LinkKind.unknown;
   if (listingIdFromUri(uri) != null) return LinkKind.listing;
