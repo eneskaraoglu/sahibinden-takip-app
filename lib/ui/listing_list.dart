@@ -52,6 +52,18 @@ class _ListingListState extends State<ListingList> {
     if (await confirmAndDeleteListings(context, {..._selected}) && mounted) _stopSelecting();
   }
 
+  /// Seçilen ilanları sırayla açıp günceller.
+  Future<void> _updateSelected() async {
+    final chosen = [for (final l in _items ?? const <Listing>[]) if (_selected.contains(l.id)) l];
+    if (await startBulkUpdate(context, chosen, chooseScope: false) && mounted) _stopSelecting();
+  }
+
+  static const _filterLabels = {
+    ListingFilter.all: 'Tümü',
+    ListingFilter.priceChanged: 'Fiyatı değişen',
+    ListingFilter.removed: 'Kaldırılan',
+  };
+
   @override
   void initState() {
     super.initState();
@@ -132,15 +144,20 @@ class _ListingListState extends State<ListingList> {
               }),
               child: Text(allSelected ? 'Hiçbiri' : 'Tümü'),
             ),
+            IconButton.filledTonal(
+              tooltip: 'Seçilenleri güncelle',
+              onPressed: _selected.isEmpty ? null : _updateSelected,
+              icon: const Icon(Icons.sync),
+            ),
             const SizedBox(width: 4),
-            FilledButton.icon(
+            IconButton.filled(
+              tooltip: 'Seçilenleri sil',
               onPressed: _selected.isEmpty ? null : _deleteSelected,
-              style: FilledButton.styleFrom(
+              style: IconButton.styleFrom(
                 backgroundColor: theme.colorScheme.error,
                 foregroundColor: theme.colorScheme.onError,
               ),
-              icon: const Icon(Icons.delete_outline, size: 18),
-              label: const Text('Sil'),
+              icon: const Icon(Icons.delete_outline),
             ),
           ],
         ),
@@ -212,93 +229,85 @@ class _ListingListState extends State<ListingList> {
       );
     }
 
+    final filtered = _filter != ListingFilter.all;
+    final sorted = _sort != ListingSort.recent;
     return Column(
       children: [
+        // Arama alanı ile filtre, seçim ve sıralama düğmeleri tek satırda.
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: TextField(
-            controller: _queryController,
-            onChanged: (_) => _load(),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Başlık, konum ya da ilan no ara',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _queryController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Temizle',
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _queryController.clear();
-                        _load();
-                      },
-                    ),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(12, 8, 0, 8),
-                child: Row(
-                  children: [
-                    for (final (filter, label) in const [
-                      (ListingFilter.all, 'Tümü'),
-                      (ListingFilter.priceChanged, 'Fiyatı değişen'),
-                      (ListingFilter.removed, 'Kaldırılan'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(label),
-                          selected: _filter == filter,
-                          onSelected: (_) {
-                            setState(() => _filter = filter);
-                            _load();
-                          },
-                        ),
-                      ),
-                  ],
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _queryController,
+                  onChanged: (_) => _load(),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'İlan ara',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _queryController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Temizle',
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _queryController.clear();
+                              _load();
+                            },
+                          ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Seçerek sil',
-              icon: const Icon(Icons.checklist),
-              onPressed: items.isEmpty ? null : _startSelecting,
-            ),
-            PopupMenuButton<ListingSort>(
-              tooltip: 'Sırala',
-              icon: Badge(
-                isLabelVisible: _sort != ListingSort.recent,
-                child: const Icon(Icons.sort),
+              PopupMenuButton<ListingFilter>(
+                tooltip: 'Filtrele',
+                icon: Badge(isLabelVisible: filtered, child: const Icon(Icons.filter_list)),
+                initialValue: _filter,
+                onSelected: (filter) {
+                  setState(() => _filter = filter);
+                  _load();
+                },
+                itemBuilder: (_) => [
+                  for (final filter in ListingFilter.values)
+                    CheckedPopupMenuItem(value: filter, checked: filter == _filter, child: Text(_filterLabels[filter]!)),
+                ],
               ),
-              initialValue: _sort,
-              onSelected: (sort) {
-                setState(() => _sort = sort);
-                _load();
-              },
-              itemBuilder: (_) => [
-                for (final sort in ListingSort.values)
-                  CheckedPopupMenuItem(value: sort, checked: sort == _sort, child: Text(sort.label)),
-              ],
-            ),
-            const SizedBox(width: 4),
-          ],
+              IconButton(
+                tooltip: 'Seç (toplu güncelle ya da sil)',
+                icon: const Icon(Icons.checklist),
+                onPressed: items.isEmpty ? null : _startSelecting,
+              ),
+              PopupMenuButton<ListingSort>(
+                tooltip: 'Sırala',
+                icon: Badge(isLabelVisible: sorted, child: const Icon(Icons.sort)),
+                initialValue: _sort,
+                onSelected: (sort) {
+                  setState(() => _sort = sort);
+                  _load();
+                },
+                itemBuilder: (_) => [
+                  for (final sort in ListingSort.values)
+                    CheckedPopupMenuItem(value: sort, checked: sort == _sort, child: Text(sort.label)),
+                ],
+              ),
+            ],
+          ),
         ),
-        if (_sort != ListingSort.recent)
+        if (filtered || sorted)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                _sort == ListingSort.brandModel
-                    ? 'Marka ve modele göre gruplandı · grup içinde fiyata göre'
-                    : 'Sıralama: ${_sort.label}',
+                [
+                  if (filtered) 'Filtre: ${_filterLabels[_filter]}',
+                  if (_sort == ListingSort.brandModel)
+                    'Modele göre gruplandı, grup içinde fiyata göre'
+                  else if (sorted)
+                    'Sıralama: ${_sort.label}',
+                ].join(' · '),
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),

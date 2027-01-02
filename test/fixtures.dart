@@ -290,6 +290,14 @@ const mobileSearchHtml = """
   </a>
  </li>
  <li class="search-result-item native-ad"><a href="https://ornek.com">Reklam 99.000 TL</a></li>
+ <li data-id="846823165" class="search-result-item searchResultsRowClass searchResultsPromoSuper">
+  <a href="/ilan/vasita-arazi-suv-pickup-opel-gorunmeyen-satir-846823165/detay" class="search-classified-link mui-btn">
+   <div class="thumb"></div>
+   <h2 class="item-title">Ekranda Görünmeyen Satır Opel Benzin Otomatik</h2>
+   <h5 class="item-price"> 1.649.900 TL</h5>
+   <div class="item-container"><h4 class="item-location">Trabzon<br>Yomra</h4></div>
+  </a>
+ </li>
  <li data-id="1358271046" class="search-result-item searchResultsRowClass">
   <a s-click="generateEdrAndRedirect('/ilan/vasita-arazi-suv-pickup-opel-yeni-kasa-1358271046/detay', '[CategoryBreadcrumb{id=3517, label=Vasıta}, CategoryBreadcrumb{id=3531, label=Arazi, SUV &amp; Pickup}, CategoryBreadcrumb{id=5034, label=Opel}, CategoryBreadcrumb{id=248727, label=Grandland}, CategoryBreadcrumb{id=248728, label=1.2 T}, CategoryBreadcrumb{id=251965, label=GS}]')"
      href="/ilan/vasita-arazi-suv-pickup-opel-yeni-kasa-1358271046/detay" class="search-classified-link mui-btn">

@@ -20,7 +20,15 @@ import 'widgets.dart';
 
 enum _Status { loading, reading, saved, removed, notFound, error }
 
-ParsedPage _parseInBackground((String html, String url) input) => parsePage(input.$1, input.$2);
+ParsedPage _parseInBackground((String html, String url, Set<String> hiddenIds) input) =>
+    parsePage(input.$1, input.$2, hiddenIds: input.$3);
+
+/// Sayfada olup ekranda görünmeyen (sitenin stiliyle gizlenmiş) liste
+/// satırlarının ilan numaralarını toplar.
+const _hiddenRowsJs = "Array.from(document.querySelectorAll('li[data-id], tr[data-id]'))"
+    ".filter(function(e){var s=getComputedStyle(e);"
+    "return s.display==='none'||s.visibility==='hidden'||e.getClientRects().length===0;})"
+    ".map(function(e){return e.getAttribute('data-id');})";
 
 /// Toplu güncellemede açılacak bir ilan.
 class BulkItem {
@@ -212,18 +220,22 @@ class _CapturePageState extends State<CapturePage> {
     }
   }
 
-  /// Yüklenmiş sayfanın adresini ve HTML'ini ister.
-  Future<({String url, String html})> _readHtml() async {
+  /// Yüklenmiş sayfanın adresini, HTML'ini ve gizli liste satırlarını ister.
+  Future<({String url, String html, Set<String> hiddenIds})> _readHtml() async {
     final id = ++_requestSeq;
     final completer = Completer<Map<String, dynamic>>();
     _requests[id] = completer;
     try {
       await _web.runJavaScript(
         'IlanTakip.postMessage(JSON.stringify('
-        '{id: $id, url: location.href, html: document.documentElement.outerHTML}));',
+        '{id: $id, url: location.href, html: document.documentElement.outerHTML, hidden: $_hiddenRowsJs}));',
       );
       final data = await completer.future.timeout(const Duration(seconds: 15));
-      return (url: data['url'] as String, html: data['html'] as String);
+      return (
+        url: data['url'] as String,
+        html: data['html'] as String,
+        hiddenIds: {...(data['hidden'] as List? ?? const []).whereType<String>()},
+      );
     } finally {
       _requests.remove(id);
     }
@@ -376,7 +388,7 @@ class _CapturePageState extends State<CapturePage> {
         return ParsedPage(kind: PageKind.unknown, url: raw.url);
       }
 
-      final page = await compute(_parseInBackground, (raw.html, raw.url));
+      final page = await compute(_parseInBackground, (raw.html, raw.url, raw.hiddenIds));
       if (!mounted || seq != _captureSeq) return null;
       switch (page.kind) {
         case PageKind.detail:

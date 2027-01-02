@@ -278,6 +278,20 @@ void main() {
     expect(second.attributes.containsKey('Renk'), isFalse); // boş değer yazılmaz
   });
 
+  test('sayfanın gizlediği satırlar listeye alınmaz', () {
+    const url = 'https://www.sahibinden.com/arama?category=257537';
+    // Sayfada üç satır var; biri sitenin stiliyle gizlenen türden, o okunmaz.
+    expect(mobileSearchHtml, contains('data-id="846823165"'));
+    expect(parsePage(mobileSearchHtml, url).items.map((e) => e.id), ['1359708354', '1358271046']);
+
+    final page = parsePage(mobileSearchHtml, url, hiddenIds: {'1358271046'});
+    expect(page.kind, PageKind.search);
+    expect(page.items.map((e) => e.id), ['1359708354']);
+
+    // Görünen hiç satır kalmazsa sayfa arama sonucu sayılmaz.
+    expect(parsePage(mobileSearchHtml, url, hiddenIds: {'1359708354', '1358271046'}).kind, PageKind.unknown);
+  });
+
   test('masaüstü arama tablosunda değerler sütun başlıklarıyla eşleşir', () {
     final page = parsePage(desktopSearchHtml, 'https://www.sahibinden.com/arazi-suv-pickup');
     final item = page.items.single;

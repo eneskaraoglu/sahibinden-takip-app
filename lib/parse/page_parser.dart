@@ -30,7 +30,10 @@ final _removedRe = RegExp(
 
 final _listingHrefRe = RegExp(r'/(?:ilan|listing)/[^"\s?#]*-(\d{8,12})(?:/|$)');
 
-ParsedPage parsePage(String html, String url) {
+/// [hiddenIds]: sayfanın kendi stiliyle gizlediği, yani kullanıcının ekranda
+/// görmediği liste satırlarının ilan numaraları. Uygulama yalnızca kullanıcının
+/// gördüğünü kaydeder; bu satırlar listeye alınmaz.
+ParsedPage parsePage(String html, String url, {Set<String> hiddenIds = const {}}) {
   final doc = html_parser.parse(html);
   final uri = Uri.tryParse(url);
   final pageTitle = _clean(doc.querySelector('title')?.text);
@@ -75,7 +78,7 @@ ParsedPage parsePage(String html, String url) {
     return ParsedPage(kind: PageKind.unknown, url: url, pageTitle: pageTitle, listingId: urlListingId);
   }
 
-  final items = _parseSearch(doc, uri, jsonLd);
+  final items = _parseSearch(doc, uri, jsonLd)..removeWhere((item) => hiddenIds.contains(item.id));
   if (items.isNotEmpty) {
     return ParsedPage(kind: PageKind.search, url: url, pageTitle: pageTitle, items: items);
   }
@@ -472,6 +475,9 @@ List<ParsedListing> _parseSearch(Document doc, Uri? uri, List<Map<String, dynami
   for (final row in doc.querySelectorAll('li.search-result-item[data-id]')) {
     final id = row.attributes['data-id']!;
     if (byId.containsKey(id) || !RegExp(r'^\d{8,12}$').hasMatch(id)) continue;
+    // Sitenin stil dosyasında gizlenen satır türü: ekranda görünmez, gerçek bir
+    // ilan değildir (fotoğrafsız, her açılışta başka bir numarayla gelir).
+    if (row.classes.contains('searchResultsPromoSuper')) continue;
     final link = row.querySelector('a.search-classified-link') ?? row.querySelector('a[href*="/ilan/"]');
     final money = parseMoney(row.querySelector('.item-price')?.text);
     final path = [

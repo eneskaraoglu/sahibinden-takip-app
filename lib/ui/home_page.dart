@@ -151,52 +151,59 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    // Başlık çubuğu olmadığı için durum çubuğu simgelerinin rengi burada seçilir.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('İlan Takip'),
-        actions: [
-          PopupMenuButton<String>(
-            enabled: !_busy,
-            onSelected: (value) => switch (value) {
-              'bulk' => _bulkUpdate(),
-              'questions' => AiPromptPage.open(context),
-              'backup' => _backup(),
-              _ => _restore(),
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'bulk', child: Text('İlanları topluca güncelle')),
-              PopupMenuItem(value: 'questions', child: Text('Yapay zekâ soruları')),
-              PopupMenuDivider(),
-              PopupMenuItem(value: 'backup', child: Text('Yedekle')),
-              PopupMenuItem(value: 'restore', child: Text('Yedekten geri yükle')),
-            ],
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(3),
-          child: _busy ? const LinearProgressIndicator(minHeight: 3) : const SizedBox(height: 3),
+      // Üstte başlık çubuğu yok: liste ekranın tamamını kullanır. Eskiden
+      // oradaki menü alttaki "Diğer" sekmesindedir.
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            if (_busy) const LinearProgressIndicator(minHeight: 3),
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: [
+                  const ListingList(
+                    emptyState: EmptyState(
+                      icon: Icons.bookmark_add_outlined,
+                      title: 'Henüz takipte ilan yok',
+                      message: 'Sahibinden uygulamasında bir ilanda ya da arama sonucunda '
+                          '"Paylaş"a basıp İlan Takip\'i seç.\n\n'
+                          'Ya da aşağıdaki "Link ekle" ile linki yapıştır.',
+                    ),
+                  ),
+                  const _SearchesTab(),
+                  _MoreTab(
+                    busy: _busy,
+                    onBulkUpdate: _bulkUpdate,
+                    onQuestions: () => AiPromptPage.open(context),
+                    onBackup: _backup,
+                    onRestore: _restore,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
-      body: IndexedStack(
-        index: _tab,
-        children: const [
-          ListingList(
-            emptyState: EmptyState(
-              icon: Icons.bookmark_add_outlined,
-              title: 'Henüz takipte ilan yok',
-              message: 'Sahibinden uygulamasında bir ilanda ya da arama sonucunda '
-                  '"Paylaş"a basıp İlan Takip\'i seç.\n\n'
-                  'Ya da aşağıdaki "Link ekle" ile linki yapıştır.',
+      floatingActionButton: _tab == 2
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _addLink,
+              icon: const Icon(Icons.add_link),
+              label: const Text('Link ekle'),
             ),
-          ),
-          _SearchesTab(),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addLink,
-        icon: const Icon(Icons.add_link),
-        label: const Text('Link ekle'),
-      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -211,8 +218,64 @@ class _HomePageState extends State<HomePage> {
             selectedIcon: Icon(Icons.manage_search),
             label: 'Aramalar',
           ),
+          NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Diğer'),
         ],
       ),
+    );
+  }
+}
+
+/// Uygulama geneli işlemler: toplu güncelleme, yapay zekâ soruları, yedek.
+class _MoreTab extends StatelessWidget {
+  const _MoreTab({
+    required this.busy,
+    required this.onBulkUpdate,
+    required this.onQuestions,
+    required this.onBackup,
+    required this.onRestore,
+  });
+
+  final bool busy;
+  final VoidCallback onBulkUpdate;
+  final VoidCallback onQuestions;
+  final VoidCallback onBackup;
+  final VoidCallback onRestore;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: [
+        ListTile(
+          enabled: !busy,
+          leading: const Icon(Icons.sync),
+          title: const Text('İlanları topluca güncelle'),
+          subtitle: const Text('Takipteki ilanları sırayla açıp kaydeder'),
+          onTap: onBulkUpdate,
+        ),
+        ListTile(
+          enabled: !busy,
+          leading: const Icon(Icons.auto_awesome_outlined),
+          title: const Text('Yapay zekâ soruları'),
+          subtitle: const Text('"Yapay zekâya yorumlat" ile giden hazır metin'),
+          onTap: onQuestions,
+        ),
+        const Divider(),
+        ListTile(
+          enabled: !busy,
+          leading: const Icon(Icons.save_alt),
+          title: const Text('Yedekle'),
+          subtitle: const Text('Tüm ilanları, geçmişi ve fotoğrafları tek dosyaya kaydeder'),
+          onTap: onBackup,
+        ),
+        ListTile(
+          enabled: !busy,
+          leading: const Icon(Icons.restore),
+          title: const Text('Yedekten geri yükle'),
+          subtitle: const Text('Telefondaki verinin yerine yedektekini koyar'),
+          onTap: onRestore,
+        ),
+      ],
     );
   }
 }

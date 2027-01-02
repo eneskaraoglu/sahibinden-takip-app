@@ -98,8 +98,10 @@ class DeleteSwipeBackground extends StatelessWidget {
 enum _BulkScope { missing, all }
 
 /// [listings] içindeki yayındaki ilanları sırayla açıp güncellemeyi başlatır.
-/// Önce neyin yapılacağını anlatıp onay ister.
-Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async {
+/// Önce neyin yapılacağını anlatıp onay ister. [chooseScope] false ise (ilanları
+/// kullanıcı tek tek seçtiyse) "yalnızca eksikler / tümü" seçimi sorulmaz.
+/// Güncelleme başlatıldıysa, bitince ya da durdurulunca true döner.
+Future<bool> startBulkUpdate(BuildContext context, List<Listing> listings, {bool chooseScope = true}) async {
   final open = [
     for (final l in listings)
       if (!l.isRemoved && l.url != null && Uri.tryParse(l.url!) != null) l,
@@ -109,9 +111,9 @@ Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Güncellenecek yayında ilan yok.')),
     );
-    return;
+    return false;
   }
-  var scope = missing.isEmpty ? _BulkScope.all : _BulkScope.missing;
+  var scope = missing.isEmpty || !chooseScope ? _BulkScope.all : _BulkScope.missing;
   final chosen = await showDialog<List<Listing>>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -125,7 +127,7 @@ Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (missing.isNotEmpty && missing.length < open.length)
+                if (chooseScope && missing.isNotEmpty && missing.length < open.length)
                   RadioGroup<_BulkScope>(
                     groupValue: scope,
                     onChanged: (value) => setDialogState(() => scope = value ?? scope),
@@ -166,7 +168,7 @@ Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async
       },
     ),
   );
-  if (chosen == null || chosen.isEmpty || !context.mounted) return;
+  if (chosen == null || chosen.isEmpty || !context.mounted) return false;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => CapturePage.bulk([
@@ -174,4 +176,5 @@ Future<void> startBulkUpdate(BuildContext context, List<Listing> listings) async
       ]),
     ),
   );
+  return true;
 }
